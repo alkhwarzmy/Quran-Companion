@@ -15,42 +15,46 @@ internal class PracticeAudio(private val context: Context) {
     private var player: MediaPlayer? = null
     private var recording: Recording? = null
     private val directory = context.noBackupFilesDir
-    private val referenceAssets by lazy { context.assets.list("reference").orEmpty().toSet() }
+    private var pending: Pair<VerseRange, File>? = null
 
     init {
         removeStaleDrafts(directory)
     }
 
-    private fun attempt(verse: Int) = File(directory, "recitation-$verse.m4a")
+    private fun attempt(range: VerseRange): File {
+        val suffix = if (range.first == range.last) "${range.first}" else "${range.first}-${range.last}"
+        return File(directory, "recitation-$suffix.m4a")
+    }
 
-    fun hasAttempt(verse: Int) = attempt(verse).isFile
+    fun hasAttempt(range: VerseRange) = attempt(range).isFile
+    fun hasPending(range: VerseRange) = pending?.first == range
 
-    fun playReference(verse: Int, repeat: Boolean, onEnded: () -> Unit, onError: () -> Unit) {
-        val asset = checkNotNull(referenceAsset(verse))
-        play(repeat, onEnded, onError) {
-            context.assets.openFd("reference/$asset").use {
-                setDataSource(it.fileDescriptor, it.startOffset, it.length)
+    fun playReference(clips: List<String>, repeat: Boolean, onEnded: () -> Unit, onError: () -> Unit) {
+        require(clips.isNotEmpty())
+        fun playClip(index: Int) {
+            val advance = {
+                try {
+                    when {
+                        index < clips.lastIndex -> playClip(index + 1)
+                        repeat && clips.size > 1 -> playClip(0)
+                        else -> onEnded()
+                    }
+                } catch (_: Exception) {
+                    onError()
+                }
+            }
+            play(repeat && clips.size == 1, advance, onError) {
+                context.assets.openFd(clips[index]).use {
+                    setDataSource(it.fileDescriptor, it.startOffset, it.length)
+                }
             }
         }
+        playClip(0)
     }
 
-    fun referenceScope(verse: Int): String? = when (referenceAsset(verse)) {
-        null -> null
-        SURAH_ASSET -> "السورة كاملة"
-        else -> "الآية"
-    }
-
-    private fun referenceAsset(verse: Int): String? {
-        val verseAsset = "$verse.mp3"
-        return when {
-            verseAsset in referenceAssets -> verseAsset
-            SURAH_ASSET in referenceAssets -> SURAH_ASSET
-            else -> null
-        }
-    }
-
-    fun playAttempt(verse: Int, onEnded: () -> Unit, onError: () -> Unit) {
-        play(false, onEnded, onError) { setDataSource(attempt(verse).absolutePath) }
+    fun playAttempt(range: VerseRange, usePending: Boolean, onEnded: () -> Unit, onError: () -> Unit) {
+        val file = if (usePending) checkNotNull(pending?.takeIf { it.first == range }).second else attempt(range)
+        play(false, onEnded, onError) { setDataSource(file.absolutePath) }
     }
 
     private fun play(
@@ -70,7 +74,6 @@ internal class PracticeAudio(private val context: Context) {
                     .build(),
             )
             next.source()
-            next.isLooping = repeat
             next.setOnCompletionListener { completed ->
                 if (player !== completed) return@setOnCompletionListener
                 stopPlayback()
@@ -86,6 +89,7 @@ internal class PracticeAudio(private val context: Context) {
             next.setOnPreparedListener { prepared ->
                 if (player !== prepared) return@setOnPreparedListener
                 try {
+                    prepared.isLooping = repeat
                     prepared.start()
                 } catch (_: IllegalStateException) {
                     stopPlayback()
@@ -136,9 +140,10 @@ internal class PracticeAudio(private val context: Context) {
         }
     }
 
-    fun finishRecording(verse: Int): Boolean {
+    fun finishRecording(range: VerseRange): Boolean {
         val current = recording ?: return false
         recording = null
+        var completed = false
         return try {
             try {
                 current.recorder.stop()
@@ -146,14 +151,14 @@ internal class PracticeAudio(private val context: Context) {
                 current.recorder.release()
             }
             if (current.draft.length() == 0L) return false
-            Os.rename(current.draft.path, attempt(verse).path)
+            if (!discardPending()) return false
+            pending = range to current.draft
+            completed = true
             true
-        } catch (_: ErrnoException) {
-            false
         } catch (_: RuntimeException) {
             false
         } finally {
-            current.draft.delete()
+            if (!completed) current.draft.delete()
         }
     }
 
@@ -167,14 +172,32 @@ internal class PracticeAudio(private val context: Context) {
         }
     }
 
-    fun deleteAttempt(verse: Int): Boolean {
+    fun keepPending(range: VerseRange): Boolean {
         stopPlayback()
-        val file = attempt(verse)
+        val draft = pending?.takeIf { it.first == range }?.second ?: return false
+        return try {
+            Os.rename(draft.path, attempt(range).path)
+            pending = null
+            true
+        } catch (_: ErrnoException) {
+            false
+        }
+    }
+
+    fun discardPending(): Boolean {
+        val file = pending?.second ?: return true
+        if (!file.delete() && file.exists()) return false
+        pending = null
+        return true
+    }
+
+    fun deleteAttempt(range: VerseRange): Boolean {
+        stopPlayback()
+        val file = attempt(range)
         return !file.exists() || file.delete()
     }
 
     private companion object {
-        const val SURAH_ASSET = "al-ikhlas.ogg"
         const val DRAFT_PREFIX = "recitation-in-progress"
         const val AUDIO_SUFFIX = ".m4a"
         var draftsCleaned = false

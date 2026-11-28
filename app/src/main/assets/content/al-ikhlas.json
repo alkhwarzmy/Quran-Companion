@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "surah": 112,
+  "reading": "حفص عن عاصم",
+  "attribution": "مصدر النص: Quran.com",
+  "source": "https://quran.com/112",
+  "ayahs": [
+    { "number": 1, "text": "قُلْ هُوَ ٱللَّهُ أَحَدٌ", "audio": null },
+    { "number": 2, "text": "ٱللَّهُ ٱلصَّمَدُ", "audio": null },
+    { "number": 3, "text": "لَمْ يَلِدْ وَلَمْ يُولَدْ", "audio": null },
+    { "number": 4, "text": "وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ", "audio": null }
+  ]
+}

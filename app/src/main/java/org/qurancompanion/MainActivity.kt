@@ -1,27 +1,44 @@
 package org.qurancompanion
 
 import android.Manifest
-import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.layout.*
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -29,50 +46,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.intPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
-import java.io.IOException
-import java.text.NumberFormat
-import java.util.Locale
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.map
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
 import kotlinx.coroutines.launch
 
-private val Context.progressStore by preferencesDataStore("practice_progress")
-private val lastVerse = intPreferencesKey("last_verse")
-private val attemptCount = intPreferencesKey("attempt_count")
-private val progressWriteScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-private val verses = listOf(
-    "قُلْ هُوَ ٱللَّهُ أَحَدٌ",
-    "ٱللَّهُ ٱلصَّمَدُ",
-    "لَمْ يَلِدْ وَلَمْ يُولَدْ",
-    "وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ",
-)
-private val verseNumbers = listOf("١", "٢", "٣", "٤")
-private data class Progress(val verse: Int = 1, val attempts: Int = 0)
-private enum class Playback { Idle, Reference, Attempt }
-
 class MainActivity : ComponentActivity() {
-    private lateinit var audio: PracticeAudio
-    private var recording by mutableStateOf(false)
-    private var playback by mutableStateOf(Playback.Idle)
-    private var status by mutableStateOf("")
-    private var recordingRevision by mutableIntStateOf(0)
+    private val model: PracticeViewModel by viewModels()
     private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
-        if (allowed) beginRecording()
-        else status = "يمكنك متابعة الحفظ والاستماع. يلزم إذن الميكروفون للتسجيل."
+        if (allowed) model.beginRecording() else model.permissionDenied()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        audio = PracticeAudio(applicationContext)
         setContent {
+            val state by model.state.collectAsStateWithLifecycle()
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
                 MaterialTheme(
                     colorScheme = lightColorScheme(
@@ -80,233 +68,216 @@ class MainActivity : ComponentActivity() {
                         surface = Color(0xFFF9F8F2),
                         surfaceContainerHighest = Color(0xFFEAEDE3),
                     ),
-                ) { PracticeScreen() }
+                ) { PracticeScreen(model, state, ::requestRecording) }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.refreshToday()
     }
 
     override fun onStop() {
-        stopPlayback()
-        if (recording) cancelRecording("أُلغي التسجيل عند مغادرة الشاشة.")
+        model.leaveScreen()
         super.onStop()
     }
 
-    private fun cancelRecording(message: String = "أُلغي التسجيل.") {
-        audio.discardRecording()
-        recording = false
-        status = message
-    }
-
-    private fun stopPlayback() {
-        audio.stopPlayback()
-        playback = Playback.Idle
-    }
-
-    private fun beginRecording() {
-        if (recording) return
-        stopPlayback()
-        try {
-            audio.startRecording {
-                recording = false
-                status = "تعذّر التسجيل. أعد المحاولة."
-            }
-            recording = true
-            status = "التسجيل جارٍ"
-        } catch (_: Exception) {
-            status = "تعذّر تشغيل الميكروفون. أعد المحاولة."
-        }
-    }
-
-    private fun finishRecording(verse: Int) {
-        val saved = audio.finishRecording(verse)
-        recording = false
-        if (saved) {
-            recordingRevision++
-            saveProgress(verse, countAttempt = true)
-            status = "حُفظ تسجيلك على هذا الجهاز."
+    private fun requestRecording() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            model.beginRecording()
         } else {
-            status = "تعذّر حفظ التسجيل. جرّب تسجيل مقطع أطول."
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
+}
 
-    private fun saveProgress(verse: Int, countAttempt: Boolean = false) {
-        val store = applicationContext.progressStore
-        progressWriteScope.launch {
-            try {
-                store.edit {
-                    it[lastVerse] = verse
-                    if (countAttempt) it[attemptCount] = (it[attemptCount] ?: 0) + 1
-                }
-            } catch (_: IOException) {
-                status = "تعذّر حفظ التقدّم على الجهاز."
-            }
-        }
-    }
-
-    private fun togglePlayback(kind: Playback, verse: Int, repeat: Boolean = false) {
-        if (playback == kind) {
-            stopPlayback()
-            return
-        }
-        playback = kind
-        status = ""
-        val ended: () -> Unit = { playback = Playback.Idle }
-        val failed: () -> Unit = {
-            playback = Playback.Idle
-            status = "تعذّر تشغيل المقطع."
-        }
-        try {
-            if (kind == Playback.Reference) audio.playReference(verse, repeat, ended, failed)
-            else audio.playAttempt(verse, ended, failed)
-        } catch (_: Exception) {
-            failed()
-        }
-    }
-
-    @OptIn(ExperimentalMaterial3Api::class)
-    @Composable
-    private fun PracticeScreen() {
-        val progressFlow = remember {
-            progressStore.data.map { Progress((it[lastVerse] ?: 1).coerceIn(1, verses.size), it[attemptCount] ?: 0) }
-                .catch {
-                    if (it !is IOException) throw it
-                    status = "تعذّر قراءة التقدّم المحفوظ."
-                    emit(Progress())
-                }
-        }
-        val progress by progressFlow.collectAsState(initial = null)
-        var selected by rememberSaveable { mutableIntStateOf(0) }
-        val verse = if (selected == 0) progress?.verse ?: 1 else selected
-        var hidden by rememberSaveable { mutableStateOf(false) }
-        var repeat by rememberSaveable { mutableStateOf(false) }
-        val reference = remember(verse) { audio.referenceScope(verse) }
-        val hasAttempt = remember(verse, recordingRevision) { audio.hasAttempt(verse) }
-        val arabicNumbers = remember { NumberFormat.getIntegerInstance(Locale.forLanguageTag("ar-u-nu-arab")) }
-
-        Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("رفيق القرآن") }) }) { padding ->
-            if (progress == null && selected == 0) {
-                Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("رفيق القرآن") }) }) { padding ->
+        if (!state.initialized) {
+            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (state.loading) {
                     CircularProgressIndicator(Modifier.semantics { contentDescription = "جارٍ تحميل التقدّم" })
-                }
-                return@Scaffold
-            }
-            Column(
-                Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text("سورة الإخلاص", style = MaterialTheme.typography.headlineMedium)
-                Text("تدرّب على الحفظ", style = MaterialTheme.typography.bodyLarge)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    verseNumbers.forEachIndexed { index, number ->
-                        FilterChip(
-                            selected = verse == index + 1,
-                            onClick = {
-                                stopPlayback()
-                                selected = index + 1
-                                status = ""
-                                saveProgress(selected)
-                            },
-                            enabled = !recording,
-                            label = {
-                                Text(number, Modifier.clearAndSetSemantics { contentDescription = "الآية $number" })
-                            },
-                        )
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        Button(onClick = model::retryLoad) { Text("أعد المحاولة") }
                     }
                 }
-                Card(Modifier.fillMaxWidth()) {
+            }
+            return@Scaffold
+        }
+
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text("سورة الإخلاص", style = MaterialTheme.typography.headlineMedium)
+            val editable = !state.recording && !state.writing
+            RangePicker("من الآية", state.range.first, 1..4, editable) { first ->
+                model.select(VerseRange(first, maxOf(first, state.range.last)))
+            }
+            RangePicker("إلى الآية", state.range.last, state.range.first..4, editable) { last ->
+                model.select(VerseRange(state.range.first, last))
+            }
+            VerseCard(model.content, state)
+            OutlinedButton(onClick = model::toggleHidden, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.hidden) "إظهار النص" else "إخفاء النص")
+            }
+            if (state.hidden) {
+                TextButton(onClick = model::toggleHint) {
+                    Text(if (state.hint) "إخفاء التلميح" else "أظهر بداية المقطع")
+                }
+            }
+
+            AudioControls(model, state, requestRecording)
+            if (state.message.isNotEmpty()) {
+                Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            Text(model.content.attribution, style = MaterialTheme.typography.bodySmall)
+            HorizontalDivider()
+
+            Text("قيّم محاولتك", style = MaterialTheme.typography.titleLarge)
+            if (!state.memorized) {
+                OutlinedButton(onClick = model::addMemorized, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+                    Text("أضف المقطع إلى المحفوظ")
+                }
+            }
+            val rateEnabled = editable && !state.rated
+            OutlinedButton(
+                onClick = { model.rate(Rating.Recalled) }, enabled = rateEnabled, modifier = Modifier.fillMaxWidth(),
+            ) { Text("استظهرت المقطع") }
+            OutlinedButton(
+                onClick = { model.rate(Rating.RepeatToday) }, enabled = rateEnabled, modifier = Modifier.fillMaxWidth(),
+            ) { Text("أحتاج إلى مراجعته اليوم") }
+            if (state.rated) {
+                TextButton(onClick = model::tryAgain, enabled = editable) { Text("ابدأ محاولة جديدة") }
+            }
+
+            HorizontalDivider()
+            ReviewList(state, editable) { item ->
+                model.select(item.range, review = true)
+                scope.launch { scroll.animateScrollTo(0) }
+            }
+            Text("التسجيلات المكتملة: ${arabicDigits(state.attempts)}")
+        }
+    }
+}
+
+@Composable
+private fun RangePicker(label: String, selected: Int, numbers: IntRange, enabled: Boolean, onChoose: (Int) -> Unit) {
+    Text(label, style = MaterialTheme.typography.labelLarge)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        numbers.forEach { verse ->
+            FilterChip(
+                selected = selected == verse,
+                onClick = { onChoose(verse) },
+                enabled = enabled,
+                modifier = Modifier.semantics { contentDescription = "$label ${arabicDigits(verse)}" },
+                label = { Text(arabicDigits(verse)) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun VerseCard(content: PracticeContent, state: PracticeState) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.hidden) {
+                Text("النص مخفي", Modifier.align(Alignment.CenterHorizontally))
+                if (state.hint) {
+                    Text(content.verse(state.range.first).substringBefore(' '), Modifier.align(Alignment.CenterHorizontally))
+                }
+            } else {
+                state.range.verses.forEach { number ->
                     Text(
-                        if (hidden) "الآية مخفية" else verses[verse - 1],
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 30.dp),
-                        style = MaterialTheme.typography.headlineMedium,
+                        "${content.verse(number)} ﴿${arabicDigits(number)}﴾",
+                        Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
                 }
-                OutlinedButton(onClick = { hidden = !hidden }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (hidden) "إظهار الآية" else "إخفاء الآية")
-                }
-                if (reference != null) {
-                    Row(
-                        Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
-                            value = repeat,
-                            enabled = !recording,
-                            role = Role.Checkbox,
-                            onValueChange = {
-                                stopPlayback()
-                                repeat = it
-                            },
-                        ),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Checkbox(checked = repeat, onCheckedChange = null, enabled = !recording)
-                        Text("تكرار $reference")
-                    }
-                    OutlinedButton(
-                        onClick = { togglePlayback(Playback.Reference, verse, repeat) },
-                        enabled = !recording,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (playback == Playback.Reference) "إيقاف التلاوة المرجعية" else "استمع إلى $reference") }
-                } else {
-                    Text("الصوت المرجعي غير مضمّن لهذه الآية.")
-                }
-                Button(
-                    onClick = {
-                        if (recording) finishRecording(verse)
-                        else {
-                            selected = verse
-                            if (ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO)
-                                == PackageManager.PERMISSION_GRANTED
-                            ) beginRecording()
-                            else micPermission.launch(Manifest.permission.RECORD_AUDIO)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(if (recording) "إنهاء التسجيل وحفظه" else "سجّل تلاوتك") }
-                if (recording) {
-                    TextButton(onClick = { cancelRecording() }, modifier = Modifier.fillMaxWidth()) {
-                        Text("إلغاء التسجيل")
-                    }
-                }
-                if (hasAttempt) {
-                    OutlinedButton(
-                        onClick = { togglePlayback(Playback.Attempt, verse) },
-                        enabled = !recording,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { Text(if (playback == Playback.Attempt) "إيقاف تشغيل التسجيل" else "استمع إلى تسجيلك") }
-                    TextButton(
-                        enabled = !recording,
-                        onClick = {
-                            stopPlayback()
-                            if (audio.deleteAttempt(verse)) {
-                                recordingRevision++
-                                status = "حُذف التسجيل."
-                            } else status = "تعذّر حذف التسجيل."
-                        },
-                    ) { Text("حذف التسجيل") }
-                }
-                if (status.isNotEmpty()) {
-                    Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-                }
-                HorizontalDivider()
-                Text("تقدمي", style = MaterialTheme.typography.titleLarge)
-                progress?.let {
-                    Text("المحاولات المسجّلة: ${arabicNumbers.format(it.attempts)}")
-                    Text("آخر آية: ${verseNumbers[it.verse - 1]}")
-                    TextButton(
-                        enabled = !recording,
-                        onClick = {
-                            stopPlayback()
-                            selected = it.verse
-                            hidden = true
-                            status = ""
-                        },
-                    ) { Text("راجع آخر آية") }
-                }
-                Text(
-                    "النص المرجعي: Quran.com",
-                    style = MaterialTheme.typography.bodySmall,
-                )
             }
         }
     }
 }
+
+@Composable
+private fun AudioControls(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
+    if (model.content.clips(state.range).isNotEmpty()) {
+        FilterChip(
+            selected = state.repeat,
+            onClick = model::toggleRepeat,
+            enabled = !state.recording,
+            label = { Text("تكرار المقطع") },
+        )
+        PlaybackButton(model, state, Playback.Reference, "استمع إلى التلاوة المرجعية")
+    } else {
+        Text("الصوت المرجعي غير مضمّن لهذا المقطع.")
+    }
+    Button(
+        onClick = if (state.recording) model::finishRecording else requestRecording,
+        enabled = !state.writing,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (state.recording) "إنهاء التسجيل" else "سجّل تلاوتك") }
+    if (state.recording) {
+        TextButton(onClick = { model.cancelRecording() }) { Text("إلغاء التسجيل") }
+    } else {
+        if (state.pending) {
+            PlaybackButton(model, state, Playback.Pending, "استمع إلى المحاولة")
+            OutlinedButton(onClick = model::keepRecording, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.saved) "استبدال التسجيل المحفوظ" else "احتفظ بالتسجيل")
+            }
+            TextButton(onClick = model::discardPending) { Text("حذف المحاولة المؤقتة") }
+        }
+        if (state.saved) {
+            PlaybackButton(model, state, Playback.Saved, "استمع إلى التسجيل المحفوظ")
+            TextButton(onClick = model::deleteSaved) { Text("حذف التسجيل المحفوظ") }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackButton(model: PracticeViewModel, state: PracticeState, target: Playback, label: String) {
+    OutlinedButton(
+        onClick = { model.togglePlayback(target) },
+        enabled = !state.recording,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (state.playback == target) "إيقاف التشغيل" else label) }
+}
+
+@Composable
+private fun ReviewList(state: PracticeState, enabled: Boolean, onReview: (ReviewItem) -> Unit) {
+    Text("مراجعة اليوم", style = MaterialTheme.typography.titleLarge)
+    if (state.due.isEmpty()) Text("لا توجد مقاطع مستحقة اليوم.")
+    state.due.forEach { item ->
+        OutlinedButton(onClick = { onReview(item) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text("راجع ${rangeLabel(item.range)}")
+        }
+    }
+    if (state.reviews.isNotEmpty()) {
+        TextButton(onClick = { onReview(state.reviews.random()) }, enabled = enabled) {
+            Text("اختبر مقطعًا من محفوظاتك")
+        }
+    }
+    val upcoming = state.reviews.filter { it.dueDay > state.today }
+    if (upcoming.isNotEmpty()) {
+        Text("المراجعات القادمة", style = MaterialTheme.typography.titleMedium)
+        upcoming.forEach { item ->
+            Text("${rangeLabel(item.range)} · ${arabicDigits(LocalDate.ofEpochDay(item.dueDay))}")
+        }
+    }
+}
+
+private fun rangeLabel(range: VerseRange): String =
+    if (range.first == range.last) "الآية ${arabicDigits(range.first)}"
+    else "الآيات ${arabicDigits(range.first)}–${arabicDigits(range.last)}"
+
+private fun arabicDigits(value: Any): String = value.toString().map { character ->
+    if (character in '0'..'9') '٠' + (character - '0') else character
+}.joinToString("")
