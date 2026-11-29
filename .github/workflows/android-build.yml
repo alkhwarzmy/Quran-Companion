@@ -44,5 +44,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Lint and test the debug app
-        run: ./gradlew --no-daemon --max-workers=3 :app:lintDebug :app:testDebugUnitTest
+      - name: Lint the debug app
+        run: ./gradlew --no-daemon --max-workers=3 :app:lintDebug
+
+      - name: Test the debug app
+        run: ./gradlew --no-daemon --max-workers=3 :app:testDebugUnitTest
