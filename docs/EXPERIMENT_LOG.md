@@ -8,3 +8,10 @@
 - Next record should include source URLs, revisions, license excerpts, split evidence, annotation schema and approval scope.
 
 For future experiments record hypothesis, immutable inputs, run ID, commit, hardware, seed, command, split hashes, exclusions, checkpoint hash, metrics and uncertainty, failure examples, decision and next gate.
+
+## R01 — 2026-12-12 — pretrained transfer setup
+
+- User authorized download and training using pretrained weights. Switched from the proposed scratch GRU to a frozen multilingual XLS-R encoder for CPU feasibility.
+- HTTP 403 from the network proxy for Iqra_train metadata and card even with escalated access. No local sample available. Network draft extended for Hugging Face transfer hosts. No dataset rows downloaded or verified.
+- Installed CPU dependencies from requirements.txt. pip check passed. Official PyTorch wav2vec2_xlsr_300m.pth downloaded (1,261,921,380 bytes, observed hash in ai/encoder.py). Loaded 315,437,696 frozen parameters. A one-second 16 kHz tone yielded 49 × 1024 finite features.
+- Two unit tests passed on generated fixtures covering safeguards and epoch resume equivalence. No real recitation updates, validation metrics or learned phone checkpoint. Next verify rights and schema, audit the sample and construct disjoint reviewed partitions before fitting.
