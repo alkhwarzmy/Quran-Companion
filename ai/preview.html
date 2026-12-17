@@ -1,0 +1,38 @@
+<!doctype html><html lang="ar" dir="rtl"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>رفيق القرآن | تجربة التلاوة</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6ef;color:#153e36;font:17px/1.7 Tahoma,Arial,sans-serif}header,main{width:min(760px,92%);margin:auto}header,.row{display:flex;align-items:center;gap:16px}header{justify-content:space-between;padding:24px 0}b{font: bold 30px serif}small{color:#546e65;font-size:14px}header small{background:#e5ece4;border-radius:24px;padding:5px 16px}section{background:white;border:1px solid #e4e4d9;padding:clamp(16px,4vw,32px);border-radius:22px;box-shadow:0 10px 30px #24392408}label{flex:1}select,button,.file{font:inherit;border-radius:12px;padding:9px 16px;border:1px solid #d6dfd8;background:white;color:inherit;cursor:pointer}select{width:100%;display:block;margin-top:5px}.verse{text-align:center;background:#104c40;color:#fffcf2;border-radius:16px;margin:22px 0;padding:20px;background-image:radial-gradient(ellipse at bottom,#1a6353,transparent)}.verse span{color:#ead195}h1{font:normal clamp(27px,4vw,38px)/2 serif;margin:8px 0;max-height:220px;overflow:auto}audio{width:100%;margin:10px 0}button,.file{flex:1;text-align:center}button{background:#116755;color:white;border:none}button:disabled{opacity:.6}.file{color:#146453}#result{background:#eaf3eb;border-radius:12px;padding:12px 18px;margin-top:16px}#result:empty{display:none}footer{text-align:center;margin:18px auto}summary{cursor:pointer}p{margin:4px 0;overflow-wrap:anywhere}a{color:#19634f} @media(max-width:500px){.row{gap:8px}button,.file{padding:10px 4px;font-size:15px}}
+</style>
+<header><b>۞ رفيق القرآن</b><small>معاينة تجريبية</small></header>
+<main><section>
+<div class="row"><label>السورة<select id="s"></select></label><label>الآية<select id="a"></select></label></div>
+<div class="verse"><span>✧　حفص عن عاصم　✧</span><h1 id="verse">جارٍ تحميل الآية…</h1></div>
+<strong id="caption">تسجيل تجريبي للبسملة</strong>
+<audio controls id="player"></audio>
+<div class="row"><button id="run">تحليل التلاوة</button><label class="file">اختيار ملف WAV<input hidden type="file" id="upload" accept=".wav"></label></div>
+<div id="result" role="status"></div>
+<p><small>ملف WAV أحادي القناة، 16 بت، حتى 10 ثوانٍ. يُعالَج في هذه البيئة السحابية دون حفظ الملف المرفوع.</small></p>
+<a href="/">العودة إلى عيّنة البسملة</a>
+</section><footer><small>قد يخطئ التحليل الآلي، ولا يغني عن مراجعة معلّم مؤهل.</small></footer></main>
+<script>
+const $=id=>document.getElementById(id), s=$('s'),a=$('a'),run=$('run'),player=$('player'),upload=$('upload'),result=$('result');
+let chapters,clip,seq=0;
+async function get(url){const r=await fetch(url);if(!r.ok)throw Error();return r.json()}
+async function change(){
+ const id=++seq;run.disabled=true;result.textContent='';upload.value='';player.removeAttribute('src');player.load();clip=null;$('caption').textContent='اختر تسجيلًا للآية';$('verse').textContent='…';
+ try{const ref=await get('/verse/'+s.value+'/'+a.value);if(id!==seq)return;$('verse').textContent=ref.reference_text;
+ if(s.value==1&&a.value==1){const r=await fetch('/sample');if(r.ok){const blob=await r.blob();if(id===seq&&!clip)select(blob,'تسجيل تجريبي للبسملة')}}}
+ catch{$('verse').textContent='تعذّر تحميل المرجع'}
+}
+function select(blob,label){clip=blob;player.src=URL.createObjectURL(blob);$('caption').textContent=label;run.disabled=false;result.textContent=''}
+upload.onchange=()=>{if(upload.files[0])select(upload.files[0],upload.files[0].name)};
+s.onchange=()=>{a.replaceChildren();for(let i=1;i<=chapters[s.value-1][1];i++)a.add(new Option(i,i));change()};a.onchange=change;
+run.onclick=async()=>{
+ run.disabled=s.disabled=a.disabled=upload.disabled=true;result.textContent='جارٍ تحليل الصوت…';
+ try{const r=await fetch('/listen/'+s.value+'/'+a.value,{method:'POST',headers:{'X-Preview':'1'},body:clip});if(!r.ok)throw Error();const x=await r.json();
+ result.textContent=({symbol_match:'تطابقت الرموز الصوتية مع المرجع',review_required:'اختلافات محتملة تحتاج إلى مراجعة',no_prediction:'لم يتعرّف النموذج على أصوات واضحة'})[x.status]||'تعذّر تحديد موضع الاختلاف بثقة';
+ if(x.predicted){const d=document.createElement('details');d.innerHTML='<summary>تفاصيل المقارنة</summary>';for(const line of ['المرجع: '+[x.expected].flat().join(' / '),'المسموع: '+x.predicted,'مسافة التحرير: '+x.symbol_distance]){const p=document.createElement('p');p.textContent=line;d.append(p)}result.append(d)}}
+ catch{result.textContent='تعذّر التحليل. تحقق من صيغة التسجيل ومدته ووضوح الصوت.'}
+ finally{run.disabled=s.disabled=a.disabled=upload.disabled=false}
+};
+get('/chapters').then(data=>{chapters=data;data.forEach(([name],i)=>s.add(new Option((i+1)+' · '+name,i+1)));s.onchange()})
+</script></html>

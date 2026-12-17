@@ -14,7 +14,7 @@ from .encoder import SHA, encode, load_encoder
 
 
 def read_audio(path):
-    with wave.open(str(path), "rb") as source:
+    with wave.open(path if hasattr(path, "read") else str(path), "rb") as source:
         rate, frames = source.getframerate(), source.getnframes()
         if (source.getnchannels() != 1 or source.getsampwidth() != 2
                 or not 8000 <= rate <= 48000 or not rate / 4 <= frames <= rate * 10):
