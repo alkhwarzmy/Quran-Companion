@@ -32,3 +32,26 @@ class TestReference(unittest.TestCase):
         self.assertEqual(decode(np.eye(3)[[1, 1, 0, 1, 2]], ["a", "b"]), "aab")
         with self.assertRaises(ValueError):
             decode(np.eye(2), ["a", "b"])
+
+
+class TestWordFeedback(unittest.TestCase):
+    def test_localize_and_abstain(self):
+        ref = hafs(1, 1, 2)
+        symbols = ref["expected"]
+        index = ref["word_ids"].index(1)
+        # Change a vowel within the second word.
+        index = symbols.index("َ", index)
+        changed = symbols[:index] + "ُ" + symbols[index+1:]
+        edit, = compare(ref, changed)["candidates"]
+        self.assertEqual(edit["word_index"], 1)
+        self.assertEqual(edit["word"], ref["reference_text"].split()[1])
+        wrong = compare_pauses(112, 1, symbols)
+        self.assertEqual(wrong["status"], "check_prompt")
+        self.assertEqual(wrong["candidates"], [])
+
+    def test_word_boundary_insertion(self):
+        ref = hafs(1, 1)
+        index = ref["word_ids"].index(1)
+        symbols = ref["expected"]
+        report = compare(ref, symbols[:index] + "ق" + symbols[index:])
+        self.assertIsNone(report["candidates"][0]["word_index"])

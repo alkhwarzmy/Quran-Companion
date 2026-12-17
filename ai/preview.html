@@ -6,33 +6,152 @@
 <main><section>
 <div class="row"><label>السورة<select id="s"></select></label><label>الآية<select id="a"></select></label></div>
 <div class="verse"><span>✧　حفص عن عاصم　✧</span><h1 id="verse">جارٍ تحميل الآية…</h1></div>
-<strong id="caption">تسجيل تجريبي للبسملة</strong>
+<label>نموذج التعرّف<select id="model"><option value="mhq">HisnLabs v2 · نسخة MHQ</option><option value="zipformer">Zipformer · للاستخدام غير الربحي</option></select></label>
+<div style="margin-top:18px"></div><strong id="caption">تسجيل تجريبي للبسملة</strong>
 <audio controls id="player"></audio>
-<div class="row"><button id="run">تحليل التلاوة</button><label class="file">اختيار ملف WAV<input hidden type="file" id="upload" accept=".wav"></label></div>
+<button id="record" style="width:100%;margin-bottom:10px;background:#e4efe9;color:#17493f">تسجيل صوتي · حتى 10 ثوانٍ</button>
+<div class="row"><button disabled id="run">تحليل التلاوة</button><label class="file">اختيار ملف WAV<input hidden type="file" id="upload" accept=".wav"></label></div>
 <div id="result" role="status"></div>
 <p><small>ملف WAV أحادي القناة، 16 بت، حتى 10 ثوانٍ. يُعالَج في هذه البيئة السحابية دون حفظ الملف المرفوع.</small></p>
-<a href="/">العودة إلى عيّنة البسملة</a>
+<a id="reset" href="/">العودة إلى عيّنة البسملة</a>
 </section><footer><small>قد يخطئ التحليل الآلي، ولا يغني عن مراجعة معلّم مؤهل.</small></footer></main>
 <script>
-const $=id=>document.getElementById(id), s=$('s'),a=$('a'),run=$('run'),player=$('player'),upload=$('upload'),result=$('result');
-let chapters,clip,seq=0;
-async function get(url){const r=await fetch(url);if(!r.ok)throw Error();return r.json()}
-async function change(){
- const id=++seq;run.disabled=true;result.textContent='';upload.value='';player.removeAttribute('src');player.load();clip=null;$('caption').textContent='اختر تسجيلًا للآية';$('verse').textContent='…';
- try{const ref=await get('/verse/'+s.value+'/'+a.value);if(id!==seq)return;$('verse').textContent=ref.reference_text;
- if(s.value==1&&a.value==1){const r=await fetch('/sample');if(r.ok){const blob=await r.blob();if(id===seq&&!clip)select(blob,'تسجيل تجريبي للبسملة')}}}
- catch{$('verse').textContent='تعذّر تحميل المرجع'}
+const $ = id => document.getElementById(id);
+const s=$('s'), a=$('a'), run=$('run'), player=$('player'), upload=$('upload'),
+      result=$('result'), model=$('model'), record=$('record');
+let chapters, available, clip, generation=0, recorder, timer, context;
+
+async function get(url) {
+  const response=await fetch(url);
+  if(!response.ok) throw Error();
+  return response.json();
 }
-function select(blob,label){clip=blob;player.src=URL.createObjectURL(blob);$('caption').textContent=label;run.disabled=false;result.textContent=''}
-upload.onchange=()=>{if(upload.files[0])select(upload.files[0],upload.files[0].name)};
-s.onchange=()=>{a.replaceChildren();for(let i=1;i<=chapters[s.value-1][1];i++)a.add(new Option(i,i));change()};a.onchange=change;
-run.onclick=async()=>{
- run.disabled=s.disabled=a.disabled=upload.disabled=true;result.textContent='جارٍ تحليل الصوت…';
- try{const r=await fetch('/listen/'+s.value+'/'+a.value,{method:'POST',headers:{'X-Preview':'1'},body:clip});if(!r.ok)throw Error();const x=await r.json();
- result.textContent=({symbol_match:'تطابقت الرموز الصوتية مع المرجع',review_required:'اختلافات محتملة تحتاج إلى مراجعة',no_prediction:'لم يتعرّف النموذج على أصوات واضحة'})[x.status]||'تعذّر تحديد موضع الاختلاف بثقة';
- if(x.predicted){const d=document.createElement('details');d.innerHTML='<summary>تفاصيل المقارنة</summary>';for(const line of ['المرجع: '+[x.expected].flat().join(' / '),'المسموع: '+x.predicted,'مسافة التحرير: '+x.symbol_distance]){const p=document.createElement('p');p.textContent=line;d.append(p)}result.append(d)}}
- catch{result.textContent='تعذّر التحليل. تحقق من صيغة التسجيل ومدته ووضوح الصوت.'}
- finally{run.disabled=s.disabled=a.disabled=upload.disabled=false}
+function lock(busy) {
+  for(const input of [s,a,upload,model]) input.disabled=busy;
+  run.disabled=busy || !clip || !available?.[model.value];
+  record.disabled=busy || !navigator.mediaDevices?.getUserMedia || !window.MediaRecorder;
+}
+function select(blob,label) {
+  if(player.src) URL.revokeObjectURL(player.src);
+  clip=blob;
+  if(blob) player.src=URL.createObjectURL(blob);
+  else {player.removeAttribute('src');player.load()}
+  $('caption').textContent=label;
+  result.textContent='';
+  lock(false);
+}
+async function change() {
+  const id=++generation;
+  select(null,'اختر تسجيلًا للآية');
+  $('verse').textContent='…';
+  try {
+    const ref=await get('/verse/'+s.value+'/'+a.value);
+    if(id!==generation) return;
+    $('verse').textContent=ref.reference_text;
+    if(s.value==1 && a.value==1 && available.sample) {
+      const response=await fetch('/sample');
+      if(response.ok) {
+        const blob=await response.blob();
+        if(id===generation && !clip && !upload.disabled) select(blob,'تسجيل تجريبي للبسملة');
+      }
+    }
+  } catch {if(id===generation) $('verse').textContent='تعذّر تحميل المرجع'}
+}
+upload.onchange=()=>{if(upload.files[0]) select(upload.files[0],upload.files[0].name)};
+s.onchange=()=>{
+  a.replaceChildren();
+  for(let i=1;i<=chapters[s.value-1][1];i++) a.add(new Option(i,i));
+  change();
 };
-get('/chapters').then(data=>{chapters=data;data.forEach(([name],i)=>s.add(new Option((i+1)+' · '+name,i+1)));s.onchange()})
+a.onchange=change;
+model.onchange=()=>{result.textContent='';lock(false)};
+
+// Encode browser audio in memory. No audio leaves the browser until Analyze.
+function monoWav(buffer) {
+  const n=Math.min(buffer.length,160000), view=new DataView(new ArrayBuffer(44+2*n));
+  function text(offset,str){[...str].forEach((ch,i)=>view.setUint8(offset+i,ch.charCodeAt(0)))}
+  text(0,'RIFF'); text(8,'WAVEfmt '); text(36,'data');
+  for(const [offset,v] of [[4,36+n*2],[16,16],[24,16000],[28,32000],[40,n*2]])
+    view.setUint32(offset,v,true);
+  for(const [offset,v] of [[20,1],[22,1],[32,2],[34,16]]) view.setUint16(offset,v,true);
+  const channels=Array.from({length:buffer.numberOfChannels},(_,k)=>buffer.getChannelData(k));
+  for(let i=0;i<n;i++){
+    const sample=channels.reduce((sum,c)=>sum+c[i],0)/channels.length;
+    view.setInt16(44+2*i,Math.round(Math.max(-1,Math.min(1,sample))*32767),true);
+  }
+  return new Blob([view.buffer],{type:'audio/wav'});
+}
+record.onclick=async()=>{
+  if(recorder?.state==='recording'){record.disabled=true;recorder.stop();return}
+  player.pause(); lock(true); result.textContent='';
+  let stream;
+  const release=()=>{
+    clearTimeout(timer);stream?.getTracks().forEach(track=>track.stop());
+    record.textContent='تسجيل صوتي · حتى 10 ثوانٍ';
+  };
+  try {
+    stream=await navigator.mediaDevices.getUserMedia({audio:true});
+    const parts=[];
+    recorder=new MediaRecorder(stream);
+    recorder.ondataavailable=e=>parts.push(e.data);
+    recorder.onstop=async()=>{
+      release(); record.disabled=true;
+      try{
+        const raw=await new Blob(parts).arrayBuffer();
+        context=new OfflineAudioContext(1,160000,16000);
+        select(monoWav(await context.decodeAudioData(raw)),'تسجيلك · راجعه قبل التحليل');
+      } catch {result.textContent='تعذّر قراءة التسجيل. جرّب ملف WAV.'}
+      finally {lock(false)}
+    };
+    recorder.start();record.disabled=false;record.textContent='إيقاف التسجيل';
+    timer=setTimeout(()=>{if(recorder.state==='recording') recorder.stop()},10000);
+  } catch {release();lock(false);result.textContent='تعذّر الوصول للميكروفون. يمكنك اختيار ملف صوتي.'}
+};
+function show(report) {
+  const messages={
+    symbol_match:'تطابقت الرموز مع أحد أوجه الوقف المحددة.',
+    review_required:'مواضع للمراجعة قد تعود إلى خطأ التعرّف الصوتي.',
+    check_prompt:'التسجيل بعيد عن المرجع. تحقّق من الآية وسجّلها كاملة.',
+    no_prediction:'لم يتعرّف النموذج على أصوات واضحة.',
+    ambiguous_alignment:'هناك عدة مواضع محتملة للاختلاف. جرّب التسجيل مجددًا.',
+    ambiguous_reference:'تساوت عدة مراجع للوقف. يُفضّل مراجعة التسجيل.'
+  };
+  result.textContent=messages[report.status];
+  const names={insertion:'إضافة',deletion:'حذف',substitution:'استبدال'};
+  const symbol=x=>x ? (/^\p{M}/u.test(x)?'◌':'')+x : '—';
+  for(const edit of report.candidates){
+    const p=document.createElement('p');
+    p.textContent=(edit.word || 'موضع غير محدد')+' · '+names[edit.type]+' محتمل · المرجع '+symbol(edit.expected)+'، المسموع '+symbol(edit.observed);
+    result.append(p);
+  }
+  if(!report.predicted)return;
+  const d=document.createElement('details');
+  d.innerHTML='<summary>تفاصيل مقارنة الرموز</summary>';
+  for(const line of ['المرجع: '+[report.expected].flat().join(' / '),'المسموع: '+report.predicted,'مسافة التحرير: '+report.symbol_distance]){
+    const p=document.createElement('p');p.textContent=line;d.append(p);
+  }
+  result.append(d);
+}
+run.onclick=async()=>{
+  lock(true); result.textContent='جارٍ تحليل الصوت…';
+  try{
+    const response=await fetch('/listen/'+s.value+'/'+a.value,{
+      method:'POST',headers:{'X-Preview':'1','X-Backend':model.value},body:clip
+    });
+    if(response.status===503){result.textContent='النموذج غير متاح. جرّب النموذج الآخر.';return}
+    if(!response.ok)throw Error();
+    show(await response.json());
+  }catch{result.textContent='تعذّر التحليل. تحقق من صيغة التسجيل ومدته ووضوح الصوت.'}
+  finally{lock(false)}
+};
+lock(true);
+Promise.all([get('/chapters'),get('/availability')]).then(data=>{
+  [chapters,available]=data;
+  $('reset').hidden=!available.sample;
+  for(const option of model.options)option.disabled=!available[option.value];
+  if(!available.mhq)model.value='zipformer';
+  chapters.forEach(([name],i)=>s.add(new Option((i+1)+' · '+name,i+1)));
+  s.onchange();
+  if(!available.mhq&&!available.zipformer)result.textContent='يلزم تنزيل نموذج صوتي لتفعيل التحليل.';
+}).catch(()=>{result.textContent='تعذّر تحميل بيانات المعاينة.'});
 </script></html>

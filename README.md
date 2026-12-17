@@ -46,3 +46,25 @@ For one complete stopped verse use mono PCM16 WAV, 0.25–10 s at 8–48 kHz. Re
 Output positions index phonetic script code points starting at zero. Insertions refer to gaps. These units include vowels and repeated length markers. They are not word indices, timestamps or necessarily individual phones. Ambiguous optimal paths and empty decodes suppress candidate edits. Confidence remains null pending calibration. Do not expose diagnostic judgments to learners.
 
 The experimental --backend hisn adapter expects artifacts/hisn/config.json from [HisnLabs](https://github.com/HisnLabs/tajweed/tree/74cd9f507dc3d07e4deb25e876e1011a3a9ff72d) and a trusted model-int8.onnx from [the model publisher](https://huggingface.co/Hisnlabs/tajweed-v2). Upstream declares Apache-2.0. Verify the weight revision and terms before use. Only frontend and decoder components have been tested. No APK assets are used.
+
+## Resume in a new cloud task
+
+Compare the source archive with the existing checkout before importing. Preserve newer user edits. No recordings or weights are distributed. Check the active environment's Hugging Face access with a read-only request to https://huggingface.co/api/datasets/IqraEval/Iqra_train before acquisition. Review the acquisition protocol and licenses. Prior approval covers downloading and training on eligible data. Keep test data sealed and never turn a prompt into a realized transcript.
+
+After installing requirements in the virtual environment, run the following from the checkout root.
+
+```bash
+bash scripts/fetch_mhq.sh
+.venv/bin/python -m unittest discover -s tests
+.venv/bin/python -m ai.preview
+```
+
+The personal preview uses port 3000. Keep it private. Use localhost or HTTPS for microphone permission. Capture ends at ten seconds. Analyze sends the in-memory WAV to the preview server. The optional local sample is artifacts/preview/sample.wav. The separate Zipformer experiment requires its own download and terms above.
+
+The mhq backend uses [a third-party re-quantization](https://github.com/faidarinal/mhq-aset/tree/779de1c6e14dd039293d35aafcce5725a9279682) of HisnLabs v2, declared Apache-2.0 by the distributor. Checksums pin observed files and do not certify equivalence to the original. The official hisn backend remains separate. Use --backend mhq with ai.listen to run the derivative. Word indices are zero-based. Ambiguous boundaries omit word labels. Above 35% symbol distance the pilot suppresses individual edits and suggests checking the prompt. This heuristic is uncalibrated.
+
+## Development scoring
+
+Run `.venv/bin/python -m ai.evaluate /private/dev.jsonl --backend mhq`. Each reviewed row requires wav, pseudonymous speaker, condition, split set to dev, reviewed_hafs and evaluation_allowed set to true, integer surah, ayah and pause, expected and realized phonetic script strings and an events array. Each event has type (substitution, deletion, insertion) and zero-based position in the expected string or gap. Require independent speaker and recording groups before scoring. Never evaluate other models using Zipformer outputs.
+
+Use a fixed expert-selected pause for reproducible event coordinates. Report symbol error rate against realized speech, coverage and exact position-plus-type precision, recall and F1. Abstentions count as missed gold events. Undefined ratios are null. Private per-group outputs must stay local. No accuracy claim is warranted until independently labeled recordings are available.

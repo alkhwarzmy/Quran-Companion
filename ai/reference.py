@@ -12,7 +12,17 @@ def hafs(surah, ayah, pause=4):
                                 madd_mottasel_len=4, madd_mottasel_waqf=4,
                                 madd_aared_len=pause)
     result = quran_phonetizer(text, settings, remove_spaces=True)
-    return {"verse": f"{surah}:{ayah}", "reference_text": text,
+    # The phonetizer maps each original code point to a half-open symbol span.
+    owners = [set() for _ in result.phonemes]
+    word = 0
+    for char, mapping in zip(text, result.mappings, strict=True):
+        if char.isspace():
+            word += 1
+            continue
+        for idx in range(*mapping.pos):
+            owners[idx].add(word)
+    word_ids = [next(iter(ids)) if len(ids) == 1 else None for ids in owners]
+    return {"word_ids": word_ids, "verse": f"{surah}:{ayah}", "reference_text": text,
             "expected": result.phonemes, "madd_aared": pause}
 
 
@@ -40,6 +50,9 @@ def compare(reference, predicted):
             cost[i].append(best)
             ambiguous[i].append(len(ties) > 1 or ties[0])
     report["symbol_distance"] = cost[n][m]
+    # Conservative pilot guard against wrong prompts and truncated recitations.
+    if "verse" in reference and cost[n][m] > 0.35 * n:
+        return dict(report, status="check_prompt")
     if ambiguous[n][m]:
         return dict(report, status="ambiguous_alignment")
     edits = []
@@ -57,7 +70,15 @@ def compare(reference, predicted):
         else:
             i, j = i - 1, j - 1
             kind, wanted, got = "substitution", expected[i], predicted[j]
-        edits.append(dict(type=kind, position=i, expected=wanted, observed=got))
+        edit = dict(type=kind, position=i, expected=wanted, observed=got)
+        if "word_ids" in reference:
+            ids = reference["word_ids"]
+            owner = ids[i] if i < n else None
+            if kind == "insertion" and (not i or i == n or ids[i-1] != owner):
+                owner = None
+            edit["word_index"] = owner
+            edit["word"] = reference["reference_text"].split()[owner] if owner is not None else None
+        edits.append(edit)
     return dict(report, status="review_required" if edits else "symbol_match",
                 candidates=edits[::-1])
 
@@ -72,6 +93,6 @@ def compare_pauses(surah, ayah, predicted):
     result["madd_aared"] = [v["madd_aared"] for v in variants
                             if reports[v["expected"]] in best]
     if len(best) > 1:
-        result.update(expected=[r["expected"] for r in best], candidates=[],
+        result.update(word_ids=None, expected=[r["expected"] for r in best], candidates=[],
                       status="ambiguous_reference" if predicted else "no_prediction")
     return result

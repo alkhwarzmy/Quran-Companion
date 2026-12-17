@@ -1,13 +1,14 @@
 """Personal Cloud desktop preview. Run python -m ai.preview."""
 import io
 import json
+import wave
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from quran_transcript import Aya
 from .reference import hafs, compare_pauses
-from .listen import zipformer, ROOT
+from .listen import zipformer, hisn, ROOT
 from .train import read_audio
 
 sample = ROOT / "preview/sample.wav"
@@ -32,6 +33,9 @@ class Handler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/":
             return self.respond(Path(__file__).with_suffix(".html").read_bytes(), "text/html;charset=utf-8")
+        if path == "/availability":
+            return self.respond({"sample": sample.is_file(), "mhq": (ROOT / "hisn/mhq.onnx").is_file(),
+                                 "zipformer": (ROOT / "zipformer/zipformer_p_arabic_v3.1.int8.onnx").is_file()})
         if path == "/chapters":
             return self.respond(chapters)
         if path == "/sample" and sample.exists():
@@ -51,11 +55,20 @@ class Handler(BaseHTTPRequestHandler):
             length = int(self.headers.get("Content-Length", 0))
             if route != "listen" or not 0 < length <= 2000000 or self.headers.get("X-Preview") != "1":
                 raise ValueError
+            backend = self.headers.get("X-Backend", "zipformer")
+            if backend not in ("zipformer", "mhq"):
+                raise ValueError
             hafs(s, a)
-            audio = read_audio(io.BytesIO(self.rfile.read(length)))
-            report = compare_pauses(s, a, zipformer(audio.numpy()))
+            audio = read_audio(io.BytesIO(self.rfile.read(length))).numpy()
+        except (ValueError, EOFError, wave.Error, AssertionError):
+            return self.respond({"error": "invalid_input"}, status=400)
+        try:
+            heard = zipformer(audio) if backend == "zipformer" else hisn(audio, backend)
+            report = compare_pauses(s, a, heard)
+            report["backend"] = backend
         except Exception:
-            return self.respond({"error": True}, status=400)
+            self.log_error("Inference unavailable for %s", backend)
+            return self.respond({"error": "inference_unavailable"}, status=503)
         self.respond(report)
 
 

@@ -22,3 +22,10 @@ For future experiments record hypothesis, immutable inputs, run ID, commit, hard
 - Inspected two short MP3s (001 and 112) from [GodAloneOSS/audios](https://github.com/GodAloneOSS/audios/tree/aa736791f950ea10fc879a2f77245f6cdf1befaa), repository marked CC0. Recording provenance, narration and speaker labels unconfirmed. No training, redistribution or accuracy evaluation. File 112-sura-al-iqlas.mp3 (SHA-256 dbcefa8b938f6d9026075011869fddb8bd86642151e9a2060c14ec4893011619) was 29.21 s. Full decode suggests mixed material. The filename is insufficient as a transcript.
 - Converted file 112 with FFmpeg to mono 16 kHz PCM16. Selected 4.55–7.40 s by inspecting pauses and the preliminary decode. Compared the apparent basmala with 1:1. Observed zero symbol edits at two counts, reproduced with automatic variant selection. Post-selection makes this a functionality check only. No independent human review or model comparison.
 - HisnLabs config fetched directly from GitHub. Whisper feature extraction returned 80 × 100 for one synthetic second. Model weights and Iqra_train still blocked by HTTP 403. No new fitting. Next audit human-reviewed, disjoint learner data and calibrate abstention before any educational feedback.
+
+## R03 — local model and preview validation
+
+- Hugging Face proxy still returned HTTP 403 on the older running environment. Used an independently hosted MHQ derivative of HisnLabs and the upstream configuration. Verified pinned hashes, 80-bin inputs and 43 output classes. No official weight parity claim.
+- On the previously inspected basmala smoke clip, MHQ differed at two vowel positions and Zipformer returned a matching sequence. Neither observation establishes learner errors or model ranking.
+- Generated all 6,236 default four-count Hafs references. All had nonempty symbols and every symbol mapped to a word index in range. This structural check does not certify recitation rules.
+- Ten unit tests passed. Headless Chromium at 390 pixels verified both inference choices, simulated microphone capture, file selection and wrong-prompt abstention. No physical handset test or learner benchmark. No new training.
