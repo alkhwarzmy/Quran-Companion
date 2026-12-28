@@ -1,0 +1,335 @@
+package org.qurancompanion
+
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.LocalDate
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private val model: PracticeViewModel by viewModels()
+    private val micPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { allowed ->
+        if (allowed) model.beginRecording() else model.permissionDenied()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            val state by model.state.collectAsStateWithLifecycle()
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                MaterialTheme(
+                    colorScheme = lightColorScheme(
+                        primary = Color(0xFF245B4A),
+                        surface = Color(0xFFF9F8F2),
+                        surfaceContainerHighest = Color(0xFFEAEDE3),
+                    ),
+                ) { PracticeScreen(model, state, ::requestRecording) }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        model.refreshToday()
+    }
+
+    override fun onStop() {
+        model.leaveScreen()
+        super.onStop()
+    }
+
+    private fun requestRecording() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            model.beginRecording()
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
+    val scroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("رفيق القرآن") }) }) { padding ->
+        if (!state.initialized) {
+            Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
+                if (state.loading) {
+                    CircularProgressIndicator(Modifier.semantics { contentDescription = "جارٍ تحميل التقدّم" })
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                        Button(onClick = model::retryLoad) { Text("أعد المحاولة") }
+                    }
+                }
+            }
+            return@Scaffold
+        }
+
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            val editable = !state.recording && !state.writing
+            val range = state.range
+            val s = range.surah
+            val count = model.content.count(s)
+            RangePicker("السورة", s, 1..114, editable,
+                format = { "${arabicDigits(it)} · ${model.content.name(it)}" }) {
+                if (it != s) model.select(VerseRange(1, surah = it))
+            }
+            Text("سورة ${model.content.name(s)} · ${arabicDigits(count)} آية", style = MaterialTheme.typography.titleLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    RangePicker("من الآية", range.first, 1..count, editable) {
+                        model.select(VerseRange(it, surah = s))
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    RangePicker("إلى الآية", range.last, range.first..count, editable) {
+                        model.select(range.copy(last = it))
+                    }
+                }
+            }
+            TextButton(enabled = editable, onClick = { model.select(VerseRange(1, count, s)) }) {
+                Text("قراءة السورة كاملة")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = editable && (range.first > 1 || s > 1), onClick = {
+                    model.select(if (range.first > 1) VerseRange(range.first - 1, surah = s)
+                        else VerseRange(model.content.count(s - 1), surah = s - 1))
+                }) { Text("الآية السابقة") }
+                TextButton(enabled = editable && (range.last < count || s < 114), onClick = {
+                    model.select(if (range.last < count) VerseRange(range.last + 1, surah = s)
+                        else VerseRange(1, surah = s + 1))
+                }) { Text("الآية التالية") }
+            }
+            VerseCard(model.content, state)
+            OutlinedButton(onClick = model::toggleHidden, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.hidden) "إظهار النص" else "إخفاء النص")
+            }
+            if (state.hidden) {
+                TextButton(onClick = model::toggleHint) {
+                    Text(if (state.hint) "إخفاء التلميح" else "أظهر بداية المقطع")
+                }
+            }
+
+            AudioControls(model, state, requestRecording)
+            if (state.message.isNotEmpty()) {
+                Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+            }
+            val uri = LocalUriHandler.current
+            TextButton(onClick = { runCatching { uri.openUri("https://tanzil.net") } }) {
+                Text(model.content.attribution, style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+
+            Text("قيّم محاولتك", style = MaterialTheme.typography.titleLarge)
+            if (!state.memorized) {
+                OutlinedButton(onClick = model::addMemorized, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+                    Text("أضف المقطع إلى المحفوظ")
+                }
+            }
+            val rateEnabled = editable && !state.rated
+            OutlinedButton(
+                onClick = { model.rate(Rating.Recalled) }, enabled = rateEnabled, modifier = Modifier.fillMaxWidth(),
+            ) { Text("استظهرت المقطع") }
+            OutlinedButton(
+                onClick = { model.rate(Rating.RepeatToday) }, enabled = rateEnabled, modifier = Modifier.fillMaxWidth(),
+            ) { Text("أحتاج إلى مراجعته اليوم") }
+            if (state.rated) {
+                TextButton(onClick = model::tryAgain, enabled = editable) { Text("ابدأ محاولة جديدة") }
+            }
+
+            HorizontalDivider()
+            ReviewList(state, editable) { item ->
+                model.select(item.range, review = true)
+                scope.launch { scroll.animateScrollTo(0) }
+            }
+            Text("التسجيلات المكتملة: ${arabicDigits(state.attempts)}")
+        }
+    }
+}
+
+@Composable
+private fun RangePicker(
+    label: String, selected: Int, numbers: IntRange, enabled: Boolean,
+    format: (Int) -> String = { arabicDigits(it) }, onChoose: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("$label · ${format(selected)}")
+    }
+    if (open && enabled) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(label) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 400.dp), state = rememberLazyListState(selected - numbers.first)) {
+                    items(numbers.count()) { index ->
+                        val n = numbers.first + index
+                        TextButton(onClick = { open = false; onChoose(n) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (n == selected) "✓ ${format(n)}" else format(n))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("إغلاق") } },
+        )
+    }
+}
+
+@Composable
+private fun VerseCard(content: PracticeContent, state: PracticeState) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.hidden) {
+                Text("النص مخفي", Modifier.align(Alignment.CenterHorizontally))
+                if (state.hint) {
+                    Text(content.verse(state.range.surah, state.range.first).substringBefore(' '), Modifier.align(Alignment.CenterHorizontally))
+                }
+            } else {
+                if (state.range.first == 1 && content.opening(state.range.surah).isNotEmpty()) {
+                    Text(content.opening(state.range.surah), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
+                state.range.verses.forEach { number ->
+                    Text(
+                        "${content.verse(state.range.surah, number)} ﴿${arabicDigits(number)}﴾",
+                        Modifier.fillMaxWidth(),
+                        style = MaterialTheme.typography.headlineSmall,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AudioControls(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
+    if (model.content.clips(state.range).isNotEmpty()) {
+        FilterChip(
+            selected = state.repeat,
+            onClick = model::toggleRepeat,
+            enabled = !state.recording,
+            label = { Text("تكرار المقطع") },
+        )
+        PlaybackButton(model, state, Playback.Reference, "استمع إلى التلاوة المرجعية")
+    } else {
+        Text("الصوت المرجعي غير مضمّن لهذا المقطع.")
+    }
+    Button(
+        onClick = if (state.recording) model::finishRecording else requestRecording,
+        enabled = !state.writing,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (state.recording) "إنهاء التسجيل" else "سجّل تلاوتك") }
+    if (state.recording) {
+        TextButton(onClick = { model.cancelRecording() }) { Text("إلغاء التسجيل") }
+    } else {
+        if (state.pending) {
+            PlaybackButton(model, state, Playback.Pending, "استمع إلى المحاولة")
+            OutlinedButton(onClick = model::keepRecording, modifier = Modifier.fillMaxWidth()) {
+                Text(if (state.saved) "استبدال التسجيل المحفوظ" else "احتفظ بالتسجيل")
+            }
+            TextButton(onClick = model::discardPending) { Text("حذف المحاولة المؤقتة") }
+        }
+        if (state.saved) {
+            PlaybackButton(model, state, Playback.Saved, "استمع إلى التسجيل المحفوظ")
+            TextButton(onClick = model::deleteSaved) { Text("حذف التسجيل المحفوظ") }
+        }
+    }
+}
+
+@Composable
+private fun PlaybackButton(model: PracticeViewModel, state: PracticeState, target: Playback, label: String) {
+    OutlinedButton(
+        onClick = { model.togglePlayback(target) },
+        enabled = !state.recording,
+        modifier = Modifier.fillMaxWidth(),
+    ) { Text(if (state.playback == target) "إيقاف التشغيل" else label) }
+}
+
+@Composable
+private fun ReviewList(state: PracticeState, enabled: Boolean, onReview: (ReviewItem) -> Unit) {
+    Text("مراجعة اليوم", style = MaterialTheme.typography.titleLarge)
+    if (state.due.isEmpty()) Text("لا توجد مقاطع مستحقة اليوم.")
+    state.due.forEach { item ->
+        OutlinedButton(onClick = { onReview(item) }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+            Text("راجع ${rangeLabel(item.range)}")
+        }
+    }
+    if (state.reviews.isNotEmpty()) {
+        TextButton(onClick = { onReview(state.reviews.random()) }, enabled = enabled) {
+            Text("اختبر مقطعًا من محفوظاتك")
+        }
+    }
+    val upcoming = state.reviews.filter { it.dueDay > state.today }
+    if (upcoming.isNotEmpty()) {
+        Text("المراجعات القادمة", style = MaterialTheme.typography.titleMedium)
+        upcoming.forEach { item ->
+            Text("${rangeLabel(item.range)} · ${arabicDigits(LocalDate.ofEpochDay(item.dueDay))}")
+        }
+    }
+}
+
+private fun rangeLabel(range: VerseRange): String =
+    "سورة ${arabicDigits(range.surah)} · " + if (range.first == range.last) "الآية ${arabicDigits(range.first)}"
+    else "الآيات ${arabicDigits(range.first)}–${arabicDigits(range.last)}"
+
+private fun arabicDigits(value: Any): String = value.toString().map { character ->
+    if (character in '0'..'9') '٠' + (character - '0') else character
+}.joinToString("")
