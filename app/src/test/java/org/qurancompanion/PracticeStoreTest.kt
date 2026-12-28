@@ -72,8 +72,30 @@ class PracticeStoreTest {
 
     @Test fun packagedContentIncludesEveryAyahAndNoUnapprovedAudio() {
         val content = PracticeContent(context.assets)
-        assertEquals("قُلْ هُوَ ٱللَّهُ أَحَدٌ", content.verse(1))
-        assertEquals("وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ", content.verse(4))
+        val keys = mutableSetOf<Int>()
+        for (s in 1..114) {
+            for (n in 1..content.count(s)) {
+                check(content.verse(s, n).isNotBlank())
+                val range = VerseRange(n, surah = s)
+                check(keys.add(range.firstKey))
+                assertEquals(range, VerseRange.stored(range.firstKey, range.lastKey))
+            }
+        }
+        assertEquals(6236, keys.size)
+        assertEquals("", content.opening(9))
+        assertEquals(content.verse(1, 1), content.opening(2))
+        assertEquals("قُلْ هُوَ ٱللَّهُ أَحَدٌ", content.verse(112, 1))
+        assertEquals("وَلَمْ يَكُن لَّهُۥ كُفُوًا أَحَدٌۢ", content.verse(112, 4))
         assertEquals(emptyList<String>(), content.clips(VerseRange(1, 4)))
+    }
+
+    @Test fun keepsSurahsSeparate() = runBlocking {
+        val ranges = listOf(1, 2, 112, 114).map { VerseRange(1, 3, it) }
+        ranges.forEach {
+            store.visit(it)
+            assertEquals(it, store.initialize().range)
+            store.addMemorized(it, 100)
+        }
+        assertEquals(ranges.toSet(), store.reviewItems.first().map { it.range }.toSet())
     }
 }

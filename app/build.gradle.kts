@@ -12,8 +12,8 @@ android {
         applicationId = "org.qurancompanion"
         minSdk = 24
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -42,3 +42,13 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.16.1")
 }
+
+val mushafDir = layout.buildDirectory.dir("generated/mushaf")
+val prepareMushaf by tasks.registering(Exec::class) {
+    val script = file("prepare_mushaf.py")
+    inputs.file(script)
+    outputs.dir(mushafDir)
+    commandLine("python3", script.absolutePath, mushafDir.get().asFile.absolutePath)
+}
+android.sourceSets.getByName("main").assets.srcDir(mushafDir)
+tasks.named("preBuild").configure { dependsOn(prepareMushaf) }

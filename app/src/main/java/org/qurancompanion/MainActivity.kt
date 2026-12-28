@@ -1,5 +1,13 @@
 package org.qurancompanion
 
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalUriHandler
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -116,13 +124,39 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
             Modifier.padding(padding).fillMaxSize().verticalScroll(scroll).padding(20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text("سورة الإخلاص", style = MaterialTheme.typography.headlineMedium)
             val editable = !state.recording && !state.writing
-            RangePicker("من الآية", state.range.first, 1..4, editable) { first ->
-                model.select(VerseRange(first, maxOf(first, state.range.last)))
+            val range = state.range
+            val s = range.surah
+            val count = model.content.count(s)
+            RangePicker("السورة", s, 1..114, editable,
+                format = { "${arabicDigits(it)} · ${model.content.name(it)}" }) {
+                if (it != s) model.select(VerseRange(1, surah = it))
             }
-            RangePicker("إلى الآية", state.range.last, state.range.first..4, editable) { last ->
-                model.select(VerseRange(state.range.first, last))
+            Text("سورة ${model.content.name(s)} · ${arabicDigits(count)} آية", style = MaterialTheme.typography.titleLarge)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(Modifier.weight(1f)) {
+                    RangePicker("من الآية", range.first, 1..count, editable) {
+                        model.select(VerseRange(it, surah = s))
+                    }
+                }
+                Box(Modifier.weight(1f)) {
+                    RangePicker("إلى الآية", range.last, range.first..count, editable) {
+                        model.select(range.copy(last = it))
+                    }
+                }
+            }
+            TextButton(enabled = editable, onClick = { model.select(VerseRange(1, count, s)) }) {
+                Text("قراءة السورة كاملة")
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                TextButton(enabled = editable && (range.first > 1 || s > 1), onClick = {
+                    model.select(if (range.first > 1) VerseRange(range.first - 1, surah = s)
+                        else VerseRange(model.content.count(s - 1), surah = s - 1))
+                }) { Text("الآية السابقة") }
+                TextButton(enabled = editable && (range.last < count || s < 114), onClick = {
+                    model.select(if (range.last < count) VerseRange(range.last + 1, surah = s)
+                        else VerseRange(1, surah = s + 1))
+                }) { Text("الآية التالية") }
             }
             VerseCard(model.content, state)
             OutlinedButton(onClick = model::toggleHidden, modifier = Modifier.fillMaxWidth()) {
@@ -138,7 +172,10 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
             if (state.message.isNotEmpty()) {
                 Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             }
-            Text(model.content.attribution, style = MaterialTheme.typography.bodySmall)
+            val uri = LocalUriHandler.current
+            TextButton(onClick = { runCatching { uri.openUri("https://tanzil.net") } }) {
+                Text(model.content.attribution, style = MaterialTheme.typography.bodySmall)
+            }
             HorizontalDivider()
 
             Text("قيّم محاولتك", style = MaterialTheme.typography.titleLarge)
@@ -169,18 +206,30 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
 }
 
 @Composable
-private fun RangePicker(label: String, selected: Int, numbers: IntRange, enabled: Boolean, onChoose: (Int) -> Unit) {
-    Text(label, style = MaterialTheme.typography.labelLarge)
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        numbers.forEach { verse ->
-            FilterChip(
-                selected = selected == verse,
-                onClick = { onChoose(verse) },
-                enabled = enabled,
-                modifier = Modifier.semantics { contentDescription = "$label ${arabicDigits(verse)}" },
-                label = { Text(arabicDigits(verse)) },
-            )
-        }
+private fun RangePicker(
+    label: String, selected: Int, numbers: IntRange, enabled: Boolean,
+    format: (Int) -> String = { arabicDigits(it) }, onChoose: (Int) -> Unit,
+) {
+    var open by remember { mutableStateOf(false) }
+    OutlinedButton(onClick = { open = true }, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text("$label · ${format(selected)}")
+    }
+    if (open && enabled) {
+        AlertDialog(
+            onDismissRequest = { open = false },
+            title = { Text(label) },
+            text = {
+                LazyColumn(Modifier.heightIn(max = 400.dp), state = rememberLazyListState(selected - numbers.first)) {
+                    items(numbers.count()) { index ->
+                        val n = numbers.first + index
+                        TextButton(onClick = { open = false; onChoose(n) }, modifier = Modifier.fillMaxWidth()) {
+                            Text(if (n == selected) "✓ ${format(n)}" else format(n))
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { open = false }) { Text("إغلاق") } },
+        )
     }
 }
 
@@ -191,12 +240,15 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
             if (state.hidden) {
                 Text("النص مخفي", Modifier.align(Alignment.CenterHorizontally))
                 if (state.hint) {
-                    Text(content.verse(state.range.first).substringBefore(' '), Modifier.align(Alignment.CenterHorizontally))
+                    Text(content.verse(state.range.surah, state.range.first).substringBefore(' '), Modifier.align(Alignment.CenterHorizontally))
                 }
             } else {
+                if (state.range.first == 1 && content.opening(state.range.surah).isNotEmpty()) {
+                    Text(content.opening(state.range.surah), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+                }
                 state.range.verses.forEach { number ->
                     Text(
-                        "${content.verse(number)} ﴿${arabicDigits(number)}﴾",
+                        "${content.verse(state.range.surah, number)} ﴿${arabicDigits(number)}﴾",
                         Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
@@ -275,7 +327,7 @@ private fun ReviewList(state: PracticeState, enabled: Boolean, onReview: (Review
 }
 
 private fun rangeLabel(range: VerseRange): String =
-    if (range.first == range.last) "الآية ${arabicDigits(range.first)}"
+    "سورة ${arabicDigits(range.surah)} · " + if (range.first == range.last) "الآية ${arabicDigits(range.first)}"
     else "الآيات ${arabicDigits(range.first)}–${arabicDigits(range.last)}"
 
 private fun arabicDigits(value: Any): String = value.toString().map { character ->

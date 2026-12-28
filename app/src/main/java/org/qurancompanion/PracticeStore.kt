@@ -28,7 +28,7 @@ internal data class PracticeProgress(
     val lastVerse: Int = 1,
     val attemptCount: Int = 0,
 ) {
-    val range get() = VerseRange(firstVerse, lastVerse)
+    val range get() = VerseRange.stored(firstVerse, lastVerse)
 }
 
 @Entity(primaryKeys = ["firstVerse", "lastVerse"])
@@ -38,7 +38,7 @@ internal data class ReviewItem(
     val dueDay: Long,
     val step: Int = 0,
 ) {
-    val range get() = VerseRange(firstVerse, lastVerse)
+    val range get() = VerseRange.stored(firstVerse, lastVerse)
 }
 
 @Entity
@@ -110,22 +110,22 @@ internal class PracticeStore(private val context: Context, private val database:
     suspend fun initialize(): PracticeProgress {
         dao.progress()?.let { return it }
         val legacy = context.legacyProgress.data.first()
-        val verse = (legacy[lastVerseKey] ?: 1).coerceIn(1, 4)
+        val verse = legacy[lastVerseKey]?.coerceIn(1, 4) ?: VerseRange(1, surah = 1).firstKey
         dao.seed(PracticeProgress(firstVerse = verse, lastVerse = verse, attemptCount = (legacy[attemptCountKey] ?: 0).coerceAtLeast(0)))
         return checkNotNull(dao.progress())
     }
 
-    suspend fun visit(range: VerseRange) = dao.setLastRange(range.first, range.last)
+    suspend fun visit(range: VerseRange) = dao.setLastRange(range.firstKey, range.lastKey)
     suspend fun recordPractice() = dao.incrementRecordings()
 
     suspend fun addMemorized(range: VerseRange, today: Long) {
-        dao.addReviewItem(ReviewItem(range.first, range.last, today))
+        dao.addReviewItem(ReviewItem(range.firstKey, range.lastKey, today))
     }
 
     suspend fun rate(id: String, range: VerseRange, rating: Rating, today: Long) = database.withTransaction {
-        val attempt = ReviewAttempt(id, range.first, range.last, rating.name, today)
+        val attempt = ReviewAttempt(id, range.firstKey, range.lastKey, rating.name, today)
         if (dao.addReviewAttempt(attempt) == -1L) return@withTransaction
-        val current = dao.reviewItem(range.first, range.last) ?: ReviewItem(range.first, range.last, today)
+        val current = dao.reviewItem(range.firstKey, range.lastKey) ?: ReviewItem(range.firstKey, range.lastKey, today)
         val next = ReviewSchedule(current.step, current.dueDay).after(rating, today)
         dao.updateReviewItem(current.copy(step = next.step, dueDay = next.dueDay))
     }

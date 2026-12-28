@@ -22,7 +22,7 @@ internal class PracticeAudio(private val context: Context) {
     }
 
     private fun attempt(range: VerseRange): File {
-        val suffix = if (range.first == range.last) "${range.first}" else "${range.first}-${range.last}"
+        val suffix = if (range.firstKey == range.lastKey) "${range.firstKey}" else "${range.firstKey}-${range.lastKey}"
         return File(directory, "recitation-$suffix.m4a")
     }
 
