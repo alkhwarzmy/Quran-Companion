@@ -52,3 +52,11 @@ val prepareMushaf by tasks.registering(Exec::class) {
 }
 android.sourceSets.getByName("main").assets.srcDir(mushafDir)
 tasks.named("preBuild").configure { dependsOn(prepareMushaf) }
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2")
+    testLogging {
+        exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        events("passed", "failed", "skipped")
+    }
+}
