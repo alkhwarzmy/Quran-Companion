@@ -90,6 +90,9 @@ class PracticeStoreTest {
     }
 
     @Test fun keepsSurahsSeparate() = runBlocking {
+        // Start with a Room row, as the UI does after startup. Keep the legacy
+        // DataStore unopened so the migration test can install its own fixture.
+        database.practice().seed(PracticeProgress(firstVerse = 1001, lastVerse = 1001))
         val ranges = listOf(1, 2, 112, 114).map { VerseRange(1, 3, it) }
         ranges.forEach {
             store.visit(it)
