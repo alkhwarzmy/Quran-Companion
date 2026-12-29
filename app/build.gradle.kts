@@ -12,8 +12,8 @@ android {
         applicationId = "org.qurancompanion"
         minSdk = 24
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 5
+        versionName = "0.5.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -47,6 +47,7 @@ val mushafDir = layout.buildDirectory.dir("generated/mushaf")
 val prepareMushaf by tasks.registering(Exec::class) {
     val script = file("prepare_mushaf.py")
     inputs.file(script)
+    inputs.dir("src/main/assets/phones")
     outputs.dir(mushafDir)
     commandLine("python3", script.absolutePath, mushafDir.get().asFile.absolutePath)
 }
@@ -60,3 +61,16 @@ tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
         events("passed", "failed", "skipped")
     }
 }
+
+val speechDir = layout.buildDirectory.dir("generated/speech")
+val prepareSpeech by tasks.registering(Exec::class) {
+    inputs.files("prepare_speech.sh", "../scripts/fetch_zipformer.sh")
+    outputs.dir(speechDir)
+    commandLine("bash", file("prepare_speech.sh").absolutePath)
+}
+android.sourceSets.getByName("main").assets.srcDir(speechDir.map { it.dir("assets") })
+android.androidResources.noCompress += "onnx"
+dependencies {
+    implementation(files(speechDir.map { it.file("sherpa.aar") }).builtBy(prepareSpeech))
+}
+tasks.named("preBuild").configure { dependsOn(prepareSpeech) }

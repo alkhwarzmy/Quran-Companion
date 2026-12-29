@@ -8,6 +8,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.style.TextDecoration
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -125,6 +128,37 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             val editable = !state.recording && !state.writing
+            if (state.automatic) {
+                Text("متابعة تلقائية", style = MaterialTheme.typography.headlineMedium)
+                Text("ابدأ من أي موضع وواصل القراءة بين الآيات. قد يستغرق تحديد العبارات المتشابهة عدة كلمات.")
+                Text("حتى دقيقتين دون حفظ الصوت • يعمل على الهاتف • النتائج تقريبية")
+                Button(
+                    onClick = if (state.recording) model::finishRecording else requestRecording,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (state.recording) "إنهاء المتابعة" else "ابدأ الاستماع") }
+                if (state.message.isNotBlank()) {
+                    Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (state.recording) {
+                    TextButton(onClick = { model.cancelRecording("أُلغيت المتابعة.") }) { Text("إلغاء") }
+                } else {
+                    OutlinedButton(onClick = model::toggleAutomatic) { Text("العودة إلى التدريب") }
+                }
+                state.located?.let { verse ->
+                    Text("سورة ${model.content.name(verse.surah)} · الآية ${arabicDigits(verse.first)}",
+                        style = MaterialTheme.typography.titleLarge)
+                    VerseCard(model.content, state.copy(range = verse, hidden = false))
+                    if (!state.recording && !state.pending) {
+                        Button(onClick = { model.toggleAutomatic(); model.select(verse) }) {
+                            Text("تدرّب على هذه الآية")
+                        }
+                    }
+                }
+                return@Column
+            }
+            Button(onClick = model::toggleAutomatic, enabled = editable, modifier = Modifier.fillMaxWidth()) {
+                Text("تعرّف تلقائي على السورة والآية")
+            }
             val range = state.range
             val s = range.surah
             val count = model.content.count(s)
@@ -243,12 +277,25 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
                     Text(content.verse(state.range.surah, state.range.first).substringBefore(' '), Modifier.align(Alignment.CenterHorizontally))
                 }
             } else {
-                if (state.range.first == 1 && content.opening(state.range.surah).isNotEmpty()) {
+                if (!state.live && state.range.first == 1 && content.opening(state.range.surah).isNotEmpty()) {
                     Text(content.opening(state.range.surah), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 }
                 state.range.verses.forEach { number ->
                     Text(
-                        "${content.verse(state.range.surah, number)} ﴿${arabicDigits(number)}﴾",
+                        buildAnnotatedString {
+                            val verse = content.verse(state.range.surah, number)
+                            append(verse)
+                            append(" ﴿${arabicDigits(number)}﴾")
+                            if (state.marked.isNotEmpty()) {
+                                Regex("\\S+").findAll(verse).forEachIndexed { index, match ->
+                                    if (index in state.marked) addStyle(
+                                        SpanStyle(color = Color(0xFF9A301E), background = Color(0xFFFFE7CB),
+                                            textDecoration = TextDecoration.Underline),
+                                        match.range.first, match.range.last + 1,
+                                    )
+                                }
+                            }
+                        },
                         Modifier.fillMaxWidth(),
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
@@ -272,13 +319,29 @@ private fun AudioControls(model: PracticeViewModel, state: PracticeState, reques
     } else {
         Text("الصوت المرجعي غير مضمّن لهذا المقطع.")
     }
+    if (state.range.first == state.range.last) {
+        FilterChip(
+            selected = state.live, enabled = !state.recording && !state.writing,
+            onClick = model::toggleLive, label = { Text("متابعة القراءة بالذكاء الاصطناعي") },
+        )
+        if (state.live) {
+            Text("تجريبي • آية واحدة حتى دقيقتين • تحليل على الهاتف دون حفظ الصوت. لا يغني عن المعلّم.")
+        }
+    } else {
+        Text("اختر آية واحدة لتفعيل المتابعة المباشرة.")
+    }
     Button(
         onClick = if (state.recording) model::finishRecording else requestRecording,
         enabled = !state.writing,
         modifier = Modifier.fillMaxWidth(),
-    ) { Text(if (state.recording) "إنهاء التسجيل" else "سجّل تلاوتك") }
+    ) { Text(when {
+        state.live && state.recording -> "إنهاء المتابعة"
+        state.live -> "ابدأ المتابعة"
+        state.recording -> "إنهاء التسجيل"
+        else -> "سجّل تلاوتك"
+    }) }
     if (state.recording) {
-        TextButton(onClick = { model.cancelRecording() }) { Text("إلغاء التسجيل") }
+        TextButton(onClick = { model.cancelRecording() }) { Text(if (state.live) "إلغاء المتابعة" else "إلغاء التسجيل") }
     } else {
         if (state.pending) {
             PlaybackButton(model, state, Playback.Pending, "استمع إلى المحاولة")

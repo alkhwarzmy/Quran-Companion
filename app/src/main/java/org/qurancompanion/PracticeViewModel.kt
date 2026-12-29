@@ -11,6 +11,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -26,6 +29,10 @@ internal data class PracticeState(
     val hidden: Boolean = false,
     val hint: Boolean = false,
     val repeat: Boolean = false,
+    val automatic: Boolean = false,
+    val located: VerseRange? = null,
+    val live: Boolean = false,
+    val marked: Set<Int> = emptySet(),
     val recording: Boolean = false,
     val pending: Boolean = false,
     val saved: Boolean = false,
@@ -86,7 +93,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
         }
         newSession()
         set(current.copy(
-            range = range, hidden = review, hint = false, pending = false,
+            range = range, live = current.live && range.first == range.last, marked = emptySet(), hidden = review, hint = false, pending = false,
             saved = audio.hasAttempt(range), rated = false, message = "",
         ))
         viewModelScope.launch {
@@ -106,9 +113,54 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
 
     fun permissionDenied() = set(current.copy(message = "يلزم إذن الميكروفون للتسجيل. يمكنك متابعة التمرين والتقييم اليدوي."))
 
+    private var reader: LiveReader? = null
+    private var listening: Job? = null
+
+    fun toggleAutomatic() {
+        if (current.recording || current.writing) return
+        stopPlayback()
+        set(current.copy(automatic = !current.automatic, live = !current.automatic,
+            located = null, marked = emptySet(), message = ""))
+    }
+
+    fun toggleLive() {
+        if (current.recording || current.range.first != current.range.last) return
+        set(current.copy(live = !current.live, marked = emptySet(), message = ""))
+    }
+
+    private fun startLive() {
+        val range = current.range
+        val automatic = current.automatic
+        val active = LiveReader(getApplication<Application>().assets)
+        reader = active
+        set(current.copy(recording = true, located = null, marked = emptySet(), message = "جارٍ تجهيز النموذج…"))
+        listening = viewModelScope.launch {
+            val feedback = try {
+                withContext(Dispatchers.Default) {
+                    active.run(range, automatic) { result ->
+                        withContext(Dispatchers.Main) {
+                            if (reader === active) set(current.copy(located = result.verse, marked = result.words, message = result.message))
+                        }
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: LinkageError) {
+                Feedback(message = "التعرّف الصوتي غير متاح على هذا الجهاز.")
+            } catch (_: Exception) {
+                Feedback(message = "تعذّرت المتابعة. تحقق من الميكروفون أو استخدم التسجيل العادي.")
+            }
+            if (reader === active) {
+                reader = null
+                set(current.copy(recording = false, located = feedback.verse, marked = feedback.words, message = feedback.message))
+            }
+        }
+    }
+
     fun beginRecording() {
         if (!current.initialized || current.recording || current.writing) return
         stopPlayback()
+        if (current.live) return startLive()
         try {
             audio.startRecording {
                 set(current.copy(recording = false, message = "تعذّر التسجيل. أعد المحاولة."))
@@ -121,6 +173,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
 
     fun finishRecording() {
         if (!current.recording) return
+        reader?.let { it.stopping = true; return }
         val range = current.range
         val completed = audio.finishRecording(range)
         if (completed) newSession()
@@ -135,6 +188,12 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
 
     fun cancelRecording(message: String = "أُلغي التسجيل.") {
         if (!current.recording) return
+        if (reader != null) {
+            reader = null
+            listening?.cancel()
+            set(current.copy(recording = false, located = null, marked = emptySet(), message = message))
+            return
+        }
         audio.discardRecording()
         set(current.copy(recording = false, message = message))
     }

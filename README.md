@@ -1,10 +1,10 @@
 # Quran Companion | رفيق القرآن
 
-يتضمن المستودع [تطبيق Android للمصحف والحفظ دون اتصال](ANDROID.md) وأدوات تحليل التلاوة. يعمل التحليل الصوتي حاليًا في واجهة الويب وسطر الأوامر.
+يتضمن المستودع [تطبيق Android للمصحف والحفظ دون اتصال](ANDROID.md) وأدوات تحليل التلاوة. تدعم نسخة Android المتابعة الصوتية المحلية والتعرف التلقائي التجريبي.
 
 واجهة عربية تجريبية لمقارنة تلاوة آية قصيرة برواية حفص عن عاصم بمرجع صوتي. اختر السورة والآية وسجّل صوتك، ثم راجع التسجيل قبل الضغط على **تحليل التلاوة**. قد تكون الفروق ناتجة عن خطأ في التعرّف الصوتي. لا تُغني النتيجة عن مراجعة معلّم مؤهل.
 
-This research prototype generates Hafs phonetic references, decodes short recordings and locates possible differences. It runs on CPU after setup. The web preview and CLI support pretrained inference. The separate XLS-R training pilot awaits reviewed data. Learner accuracy, calibrated confidence, comprehensive Tajweed grading and Android deployment of the speech model remain open.
+This research prototype generates Hafs phonetic references, decodes short recordings and locates possible differences. It runs on CPU after setup. The web preview and CLI support pretrained inference. The separate XLS-R training pilot awaits reviewed data. Learner accuracy, calibrated confidence, comprehensive Tajweed grading and on-device performance validation remain open.
 
 ## 1. Install on Linux
 

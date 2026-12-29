@@ -8,6 +8,10 @@ def hafs(surah, ayah, pause=4):
     if pause not in (2, 4, 6):
         raise ValueError("Expected 2, 4 or 6 counts")
     text = Aya(surah, ayah).get().uthmani
+    return phonetic_reference(text, surah, ayah, pause)
+
+
+def phonetic_reference(text, surah, ayah, pause):
     settings = MoshafAttributes(rewaya="hafs", madd_monfasel_len=4,
                                 madd_mottasel_len=4, madd_mottasel_waqf=4,
                                 madd_aared_len=pause)

@@ -42,3 +42,20 @@ for i, chapter in enumerate(chapters, 1):
     payload = dict(notice=notice, verses=verses, opening=chapter[0].get("bismillah", ""))
     (out / f"{i}.json").write_text(json.dumps(payload, ensure_ascii=False), encoding="utf8")
 (out / "index.json").write_text(json.dumps(index, ensure_ascii=False), encoding="utf8")
+
+# Package only one continuous search stream. The per-verse aligner uses all
+# configured stopping lengths and the original word mapping.
+with (out / "search.txt").open("w", encoding="utf8") as stream:
+    for i, chapter in enumerate(chapters, 1):
+        path = Path(__file__).parent / "src/main/assets/phones" / f"{i}.json"
+        rows = json.loads(path.read_text(encoding="utf8"))
+        if len(rows) != len(chapter):
+            raise ValueError(f"Missing phone references in {i}")
+        for j, (verse, (digest, variants)) in enumerate(zip(chapter, rows), 1):
+            text = verse.attrib["text"]
+            if hashlib.sha256(text.encode()).hexdigest() != digest or not variants:
+                raise ValueError(f"Stale phone mapping for {i}:{j}")
+            for phones, owners in variants:
+                if not phones or len(phones) != len(owners) or any(n < -1 or n >= len(text.split()) for n in owners):
+                    raise ValueError(f"Invalid word mapping for {i}:{j}")
+            stream.write(f"{i} {j} {variants[0][0]}\n")
