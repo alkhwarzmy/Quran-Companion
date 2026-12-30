@@ -308,6 +308,12 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
                 if (!state.live && state.range.first == 1 && content.opening(state.range.surah).isNotEmpty()) {
                     Text(content.opening(state.range.surah), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 }
+                var selected by androidx.compose.runtime.saveable.rememberSaveable(state.range) {
+                    mutableStateOf<Int?>(null)
+                }
+                if (!state.recording) selected?.let { n ->
+                    TafsirReader(content, VerseRange(n, surah = state.range.surah)) { selected = null }
+                }
                 state.range.verses.forEach { number ->
                     Text(
                         buildAnnotatedString {
@@ -329,6 +335,7 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
                         style = MaterialTheme.typography.headlineSmall,
                         textAlign = TextAlign.Center,
                     )
+                    if (!state.recording) TafsirButton(number) { selected = number }
                 }
             }
         }
@@ -443,6 +450,6 @@ private fun rangeLabel(range: VerseRange): String =
     "سورة ${arabicDigits(range.surah)} · " + if (range.first == range.last) "الآية ${arabicDigits(range.first)}"
     else "الآيات ${arabicDigits(range.first)}–${arabicDigits(range.last)}"
 
-private fun arabicDigits(value: Any): String = value.toString().map { character ->
+internal fun arabicDigits(value: Any): String = value.toString().map { character ->
     if (character in '0'..'9') '٠' + (character - '0') else character
 }.joinToString("")

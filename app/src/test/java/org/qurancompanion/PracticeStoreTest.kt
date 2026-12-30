@@ -121,4 +121,28 @@ class PracticeStoreTest {
         }
         assertEquals(ranges.toSet(), store.reviewItems.first().map { it.range }.toSet())
     }
+
+    @Test fun offlineTafsirCoversEveryVerse() {
+        val content = PracticeContent(context.assets)
+        var total = 0
+        for (s in 1..114) for (n in 1..content.count(s)) {
+            check(content.tafsir(s, n).isNotBlank()) { "$s/$n" }
+            total++
+        }
+        assertEquals(6236, total)
+        check(content.tafsir(114, 6).contains("بيان للشيطان"))
+        check(content.tafsir(112, 1).contains("قل يا محمد"))
+        check(content.tafsir(2, 255).startsWith("٢٥٥"))
+        check(content.tafsir(1, 1).isNotBlank())
+    }
+
+    @Test fun tafsirNavigationStopsAtMushafBoundaries() {
+        val content = PracticeContent(context.assets)
+        val end = VerseRange(7, surah = 1)
+        val start = VerseRange(1, surah = 2)
+        assertEquals(start, content.adjacent(end, true))
+        assertEquals(end, content.adjacent(start, false))
+        assertEquals(null, content.adjacent(VerseRange(1, surah = 1), false))
+        assertEquals(null, content.adjacent(VerseRange(6, surah = 114), true))
+    }
 }

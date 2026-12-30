@@ -40,6 +40,35 @@ internal class PracticeContent(private val assets: AssetManager) {
     fun opening(s: Int) = chapter(s).getString("opening")
     fun verse(s: Int, n: Int) = chapter(s).getJSONArray("verses").getString(n - 1)
 
+    private var commentary: Pair<Int, JSONArray>? = null
+
+    @Synchronized
+    fun tafsir(s: Int, n: Int): String {
+        require(s in 1..114 && n in 1..count(s))
+        val rows = commentary?.takeIf { it.first == s }?.second ?: run {
+            val source = assets.open("tafsir/$s.json").bufferedReader().use { JSONObject(it.readText()) }
+            require(source.getInt("surah") == s)
+            source.getJSONArray("verses").also {
+                require(it.length() == count(s))
+                commentary = s to it
+            }
+        }
+        return rows.getString(n - 1)
+    }
+
+    fun adjacent(verse: VerseRange, forward: Boolean): VerseRange? {
+        val s = verse.surah
+        val n = verse.first
+        return when {
+            forward && n < count(s) -> VerseRange(n + 1, surah = s)
+            forward && s < 114 -> VerseRange(1, surah = s + 1)
+            forward -> null
+            n > 1 -> VerseRange(n - 1, surah = s)
+            s > 1 -> VerseRange(count(s - 1), surah = s - 1)
+            else -> null
+        }
+    }
+
     fun clips(range: VerseRange): List<String> = range.verses.map {
         val file = if (range.surah == 112) "$it.mp3" else "${range.surah}-$it.mp3"
         if (file !in packaged) return emptyList()

@@ -12,8 +12,8 @@ android {
         applicationId = "org.qurancompanion"
         minSdk = 24
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.6.0"
+        versionCode = 7
+        versionName = "0.7.0"
     }
     buildFeatures { compose = true }
     compileOptions {
@@ -48,6 +48,7 @@ val prepareMushaf by tasks.registering(Exec::class) {
     val script = file("prepare_mushaf.py")
     inputs.file(script)
     inputs.dir("src/main/assets/phones")
+    inputs.dir("src/main/assets/tafsir")
     outputs.dir(mushafDir)
     commandLine("python3", script.absolutePath, mushafDir.get().asFile.absolutePath)
 }

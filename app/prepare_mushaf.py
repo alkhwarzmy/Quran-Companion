@@ -59,3 +59,16 @@ with (out / "search.txt").open("w", encoding="utf8") as stream:
                 if not phones or len(phones) != len(owners) or any(n < -1 or n >= len(text.split()) for n in owners):
                     raise ValueError(f"Invalid word mapping for {i}:{j}")
             stream.write(f"{i} {j} {variants[0][0]}\n")
+
+# Check the exact imported edition and its mapping to the bundled Quran.
+tafsir_hash = hashlib.sha256()
+for i, chapter in enumerate(chapters, 1):
+    path = Path(__file__).parent / "src/main/assets/tafsir" / f"{i}.json"
+    raw = path.read_bytes()
+    tafsir_hash.update(raw)
+    data = json.loads(raw)
+    if (data["surah"] != i or len(data["verses"]) != len(chapter)
+            or any(not t.strip() for t in data["verses"])):
+        raise ValueError(f"Invalid tafsir coverage for {i}")
+if tafsir_hash.hexdigest() != "7b76b4275d47200ce9a6e2d6938522c22f8a1692e39ee56ebc2fc80513267af2":
+    raise ValueError("Unexpected change to Al-Jami Al-Wajiz. Verify against the pinned source.")
