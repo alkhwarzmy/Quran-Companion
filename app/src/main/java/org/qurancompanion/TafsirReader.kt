@@ -43,8 +43,7 @@ internal fun TafsirReader(content: PracticeContent, initial: VerseRange, close: 
                     TextButton(onClick = { font -= 2 }, enabled = font > 16) { Text("تصغير") }
                     TextButton(onClick = { font += 2 }, enabled = font < 32) { Text("تكبير") }
                 }
-                Text("تفسير سورة ${content.name(surah)} · الآية ${arabicDigits(number)}",
-                    style = MaterialTheme.typography.titleLarge)
+                BlueBanner("سورة ${content.name(surah)}", "تفسير الآية ${arabicDigits(number)}", R.drawable.book)
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 key(location) {
                     var retry by remember { mutableIntStateOf(0) }
@@ -91,7 +90,7 @@ internal fun TafsirReader(content: PracticeContent, initial: VerseRange, close: 
 
 @Composable
 internal fun TafsirButton(number: Int, open: () -> Unit) {
-    TextButton(onClick = open, modifier = Modifier.fillMaxWidth().semantics {
+    FilledTonalButton(onClick = open, modifier = Modifier.fillMaxWidth().semantics {
         contentDescription = "تفسير الآية ${arabicDigits(number)}"
     }) { Text("تفسير الآية ${arabicDigits(number)}") }
 }

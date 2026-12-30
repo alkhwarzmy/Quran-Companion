@@ -337,7 +337,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
         super.onCleared()
     }
 
-    private fun stopPlayback() {
+    fun stopPlayback() {
         audio.stopPlayback()
         set(current.copy(playback = Playback.Idle))
     }
