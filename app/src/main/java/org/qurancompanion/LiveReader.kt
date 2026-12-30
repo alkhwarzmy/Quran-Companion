@@ -13,7 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 
-internal class LiveReader(private val assets: AssetManager) {
+internal class LiveReader(private val assets: AssetManager, private val wave: PracticeWave? = null) {
     @Volatile var stopping = false
 
     private var chapter: Pair<Int, JSONArray>? = null
@@ -32,14 +32,14 @@ internal class LiveReader(private val assets: AssetManager) {
     }
 
     suspend fun run(range: VerseRange, automatic: Boolean, display: suspend (Feedback) -> Unit): Feedback {
-        val update: (String, Boolean) -> Feedback = if (automatic) {
+        val update: (String, Boolean) -> Feedback = if (automatic || range.first != range.last) {
             val entries = assets.open("mushaf/search.txt").bufferedReader().useLines { lines ->
                 lines.map {
                     val (s, a, phones) = it.split(' ', limit = 3)
                     Entry(VerseRange(a.toInt(), surah = s.toInt()), phones)
-                }.toList()
+                }.filter { automatic || (it.verse.surah == range.surah && it.verse.first in range.verses) }.toList()
             }
-            Tracker(VerseIndex(entries), ::references)::update
+            Tracker(VerseIndex(entries), ::references).apply { if (!automatic) startAtFirst() }::update
         } else {
             require(range.first == range.last)
             Alignment(references(range))::update
@@ -65,7 +65,7 @@ internal class LiveReader(private val assets: AssetManager) {
     @SuppressLint("MissingPermission") // Activity requests RECORD_AUDIO before starting this job.
     private suspend fun listen(decoder: OnlineRecognizer, update: (String, Boolean) -> Feedback,
                                display: suspend (Feedback) -> Unit): Feedback {
-        val rate = 16000
+        val rate = PracticeWave.RATE
         val channel = AudioFormat.CHANNEL_IN_MONO
         val format = AudioFormat.ENCODING_PCM_16BIT
         val minimum = AudioRecord.getMinBufferSize(rate, channel, format)
@@ -84,10 +84,11 @@ internal class LiveReader(private val assets: AssetManager) {
                 check(mic.recordingState == AudioRecord.RECORDSTATE_RECORDING)
                 display(Feedback(message = "أستمع الآن… ابدأ القراءة"))
                 var samples = 0
-                while (!stopping && samples < rate * 120) {
+                while (!stopping && samples < rate * PracticeWave.LIMIT_SECONDS) {
                     currentCoroutineContext().ensureActive()
-                    val size = mic.read(chunk, 0, chunk.size)
+                    val size = mic.read(chunk, 0, minOf(chunk.size, rate * PracticeWave.LIMIT_SECONDS - samples))
                     check(size > 0)
+                    wave?.append(chunk, size)
                     samples += size
                     stream.acceptWaveform(FloatArray(size) { chunk[it] / 32768f }, rate)
                     display(update(decode(), false))

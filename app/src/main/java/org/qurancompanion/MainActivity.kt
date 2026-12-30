@@ -106,8 +106,22 @@ class MainActivity : ComponentActivity() {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    val notified = remember(state.recording) { mutableSetOf<Pair<VerseRange, Int>>() }
+    androidx.compose.runtime.LaunchedEffect(state.log, state.recording) {
+        if (state.recording && state.live) {
+            var changed = false
+            state.log.entries.forEach { (verse, findings) ->
+                findings.forEach { if (notified.add(verse to it.word)) changed = true }
+            }
+            if (changed) haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+        }
+    }
     val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
+    androidx.compose.runtime.LaunchedEffect(state.recording, state.automatic) {
+        if (state.recording || state.automatic) scroll.scrollTo(0)
+    }
     Scaffold(topBar = { CenterAlignedTopAppBar(title = { Text("رفيق القرآن") }) }) { padding ->
         if (!state.initialized) {
             Box(Modifier.padding(padding).fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -144,6 +158,7 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
                 } else {
                     OutlinedButton(onClick = model::toggleAutomatic) { Text("العودة إلى التدريب") }
                 }
+                if (state.recording) ReviewFeedback(model.content, state)
                 state.located?.let { verse ->
                     Text("سورة ${model.content.name(verse.surah)} · الآية ${arabicDigits(verse.first)}",
                         style = MaterialTheme.typography.titleLarge)
@@ -154,6 +169,18 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
                         }
                     }
                 }
+                if (!state.recording) ReviewFeedback(model.content, state)
+                return@Column
+            }
+            if (state.live && state.recording) {
+                Text("تسجيل ومتابعة التلاوة", style = MaterialTheme.typography.titleLarge)
+                Button(onClick = model::finishRecording, modifier = Modifier.fillMaxWidth()) { Text("إنهاء التسجيل") }
+                TextButton(onClick = { model.cancelRecording() }) { Text("إلغاء التسجيل") }
+                Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                val active = state.located ?: VerseRange(state.range.first, surah = state.range.surah)
+                Text("سورة ${model.content.name(active.surah)} · الآية ${arabicDigits(active.first)}")
+                ReviewFeedback(model.content, state)
+                VerseCard(model.content, state.copy(range = active))
                 return@Column
             }
             Button(onClick = model::toggleAutomatic, enabled = editable, modifier = Modifier.fillMaxWidth()) {
@@ -202,6 +229,7 @@ private fun PracticeScreen(model: PracticeViewModel, state: PracticeState, reque
                 }
             }
 
+            ReviewFeedback(model.content, state)
             AudioControls(model, state, requestRecording)
             if (state.message.isNotEmpty()) {
                 Text(state.message, Modifier.semantics { liveRegion = LiveRegionMode.Polite })
@@ -286,9 +314,10 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
                             val verse = content.verse(state.range.surah, number)
                             append(verse)
                             append(" ﴿${arabicDigits(number)}﴾")
-                            if (state.marked.isNotEmpty()) {
+                            val marked = state.log.entries[VerseRange(number, surah = state.range.surah)]
+                            if (!marked.isNullOrEmpty()) {
                                 Regex("\\S+").findAll(verse).forEachIndexed { index, match ->
-                                    if (index in state.marked) addStyle(
+                                    if (marked.any { it.word == index }) addStyle(
                                         SpanStyle(color = Color(0xFF9A301E), background = Color(0xFFFFE7CB),
                                             textDecoration = TextDecoration.Underline),
                                         match.range.first, match.range.last + 1,
@@ -307,6 +336,30 @@ private fun VerseCard(content: PracticeContent, state: PracticeState) {
 }
 
 @Composable
+private fun ReviewFeedback(content: PracticeContent, state: PracticeState) {
+    if (state.log.entries.isEmpty()) return
+    val count = state.log.entries.values.sumOf { findings -> findings.map { it.word }.distinct().size }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            Text("مواضع للمراجعة · ${arabicDigits(count)}", style = MaterialTheme.typography.titleMedium)
+            if (state.hidden && !state.automatic) {
+                Text("أظهر النص بعد التسميع للاطلاع على الكلمات.")
+            } else {
+                val rows = state.log.entries.flatMap { (verse, findings) ->
+                    val words = content.verse(verse.surah, verse.first).split(Regex("\\s+"))
+                    findings.groupBy { it.word }.toSortedMap().map { (index, changes) ->
+                        val label = changes.map { it.kind.label }.distinct().joinToString("، ")
+                        "${content.name(verse.surah)} ${arabicDigits(verse.first)} · ${words[index]} · $label"
+                    }
+                }
+                val visible = if (state.recording) rows.takeLast(3) else rows
+                visible.forEach { Text(it, color = Color(0xFF892D1A)) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AudioControls(model: PracticeViewModel, state: PracticeState, requestRecording: () -> Unit) {
     if (model.content.clips(state.range).isNotEmpty()) {
         FilterChip(
@@ -319,16 +372,13 @@ private fun AudioControls(model: PracticeViewModel, state: PracticeState, reques
     } else {
         Text("الصوت المرجعي غير مضمّن لهذا المقطع.")
     }
-    if (state.range.first == state.range.last) {
-        FilterChip(
-            selected = state.live, enabled = !state.recording && !state.writing,
-            onClick = model::toggleLive, label = { Text("متابعة القراءة بالذكاء الاصطناعي") },
-        )
-        if (state.live) {
-            Text("تجريبي • آية واحدة حتى دقيقتين • تحليل على الهاتف دون حفظ الصوت. لا يغني عن المعلّم.")
-        }
-    } else {
-        Text("اختر آية واحدة لتفعيل المتابعة المباشرة.")
+    FilterChip(
+        selected = state.live, enabled = !state.recording && !state.writing,
+        onClick = model::toggleLive, label = { Text("كشف الفروق أثناء التسجيل") },
+    )
+    if (state.live) {
+        Text("ابدأ من أول الآية المحددة. يُحلّل الصوت على الهاتف حتى دقيقتين، ويبقى التسجيل مؤقتًا حتى تختار الاحتفاظ به.")
+        Text("الملاحظات تجريبية ولا تغني عن المعلّم.")
     }
     Button(
         onClick = if (state.recording) model::finishRecording else requestRecording,
@@ -336,7 +386,7 @@ private fun AudioControls(model: PracticeViewModel, state: PracticeState, reques
         modifier = Modifier.fillMaxWidth(),
     ) { Text(when {
         state.live && state.recording -> "إنهاء المتابعة"
-        state.live -> "ابدأ المتابعة"
+        state.live -> "سجّل مع المتابعة"
         state.recording -> "إنهاء التسجيل"
         else -> "سجّل تلاوتك"
     }) }

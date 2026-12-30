@@ -36,6 +36,26 @@ class PracticeStoreTest {
 
     @After fun closeDatabase() = database.close()
 
+    @Test fun retainsLegacyUntilExplicitReplacement() {
+        val range = VerseRange(1, surah = 112)
+        val audio = PracticeAudio(context)
+        val legacy = java.io.File(context.noBackupFilesDir, "recitation-1.m4a")
+        legacy.writeBytes(byteArrayOf(1, 2, 3))
+        check(audio.hasAttempt(range))
+        val draft = audio.waveDraft()
+        val wave = PracticeWave()
+        wave.append(ShortArray(4000), 4000)
+        check(wave.write(draft))
+        check(audio.acceptWave(range, draft))
+        check(legacy.exists() && audio.hasPending(range))
+        check(audio.keepPending(range))
+        check(!legacy.exists() && audio.hasAttempt(range) && !audio.hasPending(range))
+        val saved = java.io.File(context.noBackupFilesDir, "recitation-1.audio")
+        assertEquals(8044L, saved.length())
+        check(!draft.exists())
+        check(audio.deleteAttempt(range) && !audio.hasAttempt(range))
+    }
+
     @Test fun importsLegacyProgressWithoutOverwritingNewProgress() = runBlocking {
         val job = SupervisorJob()
         val legacy = PreferenceDataStoreFactory.create(scope = CoroutineScope(Dispatchers.IO + job)) {

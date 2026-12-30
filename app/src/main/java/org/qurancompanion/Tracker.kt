@@ -79,6 +79,11 @@ internal class Tracker(
     private var suggestion = -1
     private var offset = 0
 
+    fun startAtFirst() {
+        current = 0
+        alignment = Alignment(references(index.entries.first().verse))
+    }
+
     fun update(heard: String, final: Boolean = false): Feedback {
         val changed = heard != lastText
         val hit = if (changed) index.locate(heard) else lastHit

@@ -5,8 +5,6 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
-import android.system.ErrnoException
-import android.system.Os
 import java.io.File
 
 internal class PracticeAudio(private val context: Context) {
@@ -21,12 +19,23 @@ internal class PracticeAudio(private val context: Context) {
         removeStaleDrafts(directory)
     }
 
-    private fun attempt(range: VerseRange): File {
+    private fun attempt(range: VerseRange, suffixType: String = ".audio"): File {
         val suffix = if (range.firstKey == range.lastKey) "${range.firstKey}" else "${range.firstKey}-${range.lastKey}"
-        return File(directory, "recitation-$suffix.m4a")
+        return File(directory, "recitation-$suffix$suffixType")
     }
 
-    fun hasAttempt(range: VerseRange) = attempt(range).isFile
+    // MediaPlayer detects PCM WAV and legacy AAC from their headers.
+    private fun saved(range: VerseRange) = attempt(range).takeIf { it.isFile } ?: attempt(range, AUDIO_SUFFIX)
+
+    fun hasAttempt(range: VerseRange) = saved(range).isFile
+
+    fun waveDraft() = File.createTempFile(DRAFT_PREFIX, ".wav", directory)
+
+    fun acceptWave(range: VerseRange, draft: File): Boolean {
+        if (draft.length() <= 44L || !discardPending()) return false
+        pending = range to draft
+        return true
+    }
     fun hasPending(range: VerseRange) = pending?.first == range
 
     fun playReference(clips: List<String>, repeat: Boolean, onEnded: () -> Unit, onError: () -> Unit) {
@@ -53,7 +62,7 @@ internal class PracticeAudio(private val context: Context) {
     }
 
     fun playAttempt(range: VerseRange, usePending: Boolean, onEnded: () -> Unit, onError: () -> Unit) {
-        val file = if (usePending) checkNotNull(pending?.takeIf { it.first == range }).second else attempt(range)
+        val file = if (usePending) checkNotNull(pending?.takeIf { it.first == range }).second else saved(range)
         play(false, onEnded, onError) { setDataSource(file.absolutePath) }
     }
 
@@ -175,13 +184,14 @@ internal class PracticeAudio(private val context: Context) {
     fun keepPending(range: VerseRange): Boolean {
         stopPlayback()
         val draft = pending?.takeIf { it.first == range }?.second ?: return false
-        return try {
-            Os.rename(draft.path, attempt(range).path)
-            pending = null
-            true
-        } catch (_: ErrnoException) {
-            false
-        }
+        // Both paths are in noBackupFilesDir. A failed move leaves the
+        // previous attempt reachable, and the draft available for retry.
+        val target = attempt(range)
+        val legacy = attempt(range, AUDIO_SUFFIX)
+        if (!target.exists() && legacy.isFile && !legacy.renameTo(target)) return false
+        if (!draft.renameTo(target)) return false
+        pending = null
+        return true
     }
 
     fun discardPending(): Boolean {
@@ -193,7 +203,7 @@ internal class PracticeAudio(private val context: Context) {
 
     fun deleteAttempt(range: VerseRange): Boolean {
         stopPlayback()
-        val file = attempt(range)
+        val file = saved(range)
         return !file.exists() || file.delete()
     }
 
@@ -206,7 +216,7 @@ internal class PracticeAudio(private val context: Context) {
         fun removeStaleDrafts(directory: File) {
             if (draftsCleaned) return
             directory.listFiles { _, name ->
-                name.startsWith(DRAFT_PREFIX) && name.endsWith(AUDIO_SUFFIX)
+                name.startsWith(DRAFT_PREFIX) && (name.endsWith(AUDIO_SUFFIX) || name.endsWith(".wav"))
             }?.forEach { it.delete() }
             draftsCleaned = true
         }

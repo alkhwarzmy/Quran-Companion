@@ -31,8 +31,8 @@ internal data class PracticeState(
     val repeat: Boolean = false,
     val automatic: Boolean = false,
     val located: VerseRange? = null,
-    val live: Boolean = false,
-    val marked: Set<Int> = emptySet(),
+    val live: Boolean = true,
+    val log: ReviewLog = ReviewLog(),
     val recording: Boolean = false,
     val pending: Boolean = false,
     val saved: Boolean = false,
@@ -93,7 +93,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
         }
         newSession()
         set(current.copy(
-            range = range, live = current.live && range.first == range.last, marked = emptySet(), hidden = review, hint = false, pending = false,
+            range = range, located = null, log = ReviewLog(), hidden = review, hint = false, pending = false,
             saved = audio.hasAttempt(range), rated = false, message = "",
         ))
         viewModelScope.launch {
@@ -119,40 +119,68 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
     fun toggleAutomatic() {
         if (current.recording || current.writing) return
         stopPlayback()
-        set(current.copy(automatic = !current.automatic, live = !current.automatic,
-            located = null, marked = emptySet(), message = ""))
+        set(current.copy(automatic = !current.automatic, live = true,
+            located = null, log = ReviewLog(), message = ""))
     }
 
     fun toggleLive() {
-        if (current.recording || current.range.first != current.range.last) return
-        set(current.copy(live = !current.live, marked = emptySet(), message = ""))
+        if (current.recording || current.writing) return
+        set(current.copy(live = !current.live, log = ReviewLog(), message = ""))
     }
 
     private fun startLive() {
         val range = current.range
         val automatic = current.automatic
-        val active = LiveReader(getApplication<Application>().assets)
+        val wave = if (automatic) null else PracticeWave()
+        val active = LiveReader(getApplication<Application>().assets, wave)
+        fun applyFeedback(result: Feedback) {
+            val fallback = range.takeIf { !automatic && it.first == it.last }
+            set(current.copy(located = result.verse, log = current.log.update(result, fallback),
+                message = result.message))
+        }
         reader = active
-        set(current.copy(recording = true, located = null, marked = emptySet(), message = "جارٍ تجهيز النموذج…"))
+        set(current.copy(recording = true, located = null, log = ReviewLog(), message = "جارٍ تجهيز النموذج…"))
         listening = viewModelScope.launch {
-            val feedback = try {
-                withContext(Dispatchers.Default) {
+            var draft: java.io.File? = null
+            var accepted = false
+            try {
+                val feedback = withContext(Dispatchers.Default) {
                     active.run(range, automatic) { result ->
                         withContext(Dispatchers.Main) {
-                            if (reader === active) set(current.copy(located = result.verse, marked = result.words, message = result.message))
+                            if (reader === active) applyFeedback(result)
                         }
+                    }
+                }
+                if (reader !== active) return@launch
+                applyFeedback(feedback)
+                if (wave != null) {
+                    val file = audio.waveDraft()
+                    draft = file
+                    val ready = withContext(Dispatchers.IO) { wave.write(file) }
+                    if (reader !== active) return@launch
+                    accepted = ready && audio.acceptWave(range, file)
+                    if (accepted) {
+                        newSession()
+                        set(current.copy(pending = true, rated = false))
+                        viewModelScope.launch {
+                            write("تعذّر تحديث عدّاد التسجيلات.") { store.recordPractice() }
+                        }
+                    } else {
+                        set(current.copy(message = "لم يُحفظ التسجيل الجديد مؤقتًا. تأكد من مدته والمساحة المتاحة."))
                     }
                 }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: LinkageError) {
-                Feedback(message = "التعرّف الصوتي غير متاح على هذا الجهاز.")
+                if (reader === active) set(current.copy(message = "التعرّف الصوتي غير متاح على هذا الجهاز. جرّب التسجيل العادي."))
             } catch (_: Exception) {
-                Feedback(message = "تعذّرت المتابعة. تحقق من الميكروفون أو استخدم التسجيل العادي.")
-            }
-            if (reader === active) {
-                reader = null
-                set(current.copy(recording = false, located = feedback.verse, marked = feedback.words, message = feedback.message))
+                if (reader === active) set(current.copy(message = "تعذّرت المتابعة. تحقق من الميكروفون أو استخدم التسجيل العادي."))
+            } finally {
+                if (!accepted) draft?.delete()
+                if (reader === active) {
+                    reader = null
+                    set(current.copy(recording = false))
+                }
             }
         }
     }
@@ -173,7 +201,11 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
 
     fun finishRecording() {
         if (!current.recording) return
-        reader?.let { it.stopping = true; return }
+        reader?.let {
+            it.stopping = true
+            set(current.copy(message = "جارٍ إنهاء التحليل…"))
+            return
+        }
         val range = current.range
         val completed = audio.finishRecording(range)
         if (completed) newSession()
@@ -191,7 +223,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
         if (reader != null) {
             reader = null
             listening?.cancel()
-            set(current.copy(recording = false, located = null, marked = emptySet(), message = message))
+            set(current.copy(recording = false, located = null, log = ReviewLog(), message = message))
             return
         }
         audio.discardRecording()
@@ -267,7 +299,7 @@ internal class PracticeViewModel(application: Application) : AndroidViewModel(ap
     fun tryAgain() {
         if (current.recording || current.writing || !current.rated) return
         newSession()
-        set(current.copy(rated = false, hint = false, message = ""))
+        set(current.copy(rated = false, hint = false, log = ReviewLog(), message = ""))
     }
 
     private fun commitReview(success: String, failure: String, update: suspend () -> Unit) {
